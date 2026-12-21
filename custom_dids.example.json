@@ -1,0 +1,11 @@
+[
+  {
+    "name": "EXAMPLE_TCM_VALUE",
+    "unit": "",
+    "ecu": "7E1",
+    "did": "0000",
+    "formula": "A*256+B",
+    "disabled": true,
+    "note": "Template only. Fill in real IDs after running the scan command, then copy this file to custom_dids.json. Formula letters A,B,C... are the reply data bytes."
+  }
+]
