@@ -9,8 +9,10 @@ Runs on Windows, Linux and Raspberry Pi. Only dependency: pyserial
 Commands
     python obd_logger.py ports                     list serial ports
     python obd_logger.py info                      adapter, voltage, VIN, readiness monitors, fault codes
+                                                   (saved to logs/info-<date>-<time>.txt)
     python obd_logger.py log [--duration 600]      log all supported engine values to CSV (Ctrl+C to stop)
     python obd_logger.py mode06                    on-board test results (catalyst, O2 sensors, misfire counts)
+                                                   (saved to logs/mode06-<date>-<time>.txt)
     python obd_logger.py scan --ecu 7E1 --start 0000 --end FFFF
                                                    read-only discovery of Ford extra data IDs (service 0x22)
 
@@ -92,6 +94,41 @@ MID_NAMES = {
 
 class AdapterError(Exception):
     pass
+
+
+class Tee:
+    """Send printed output to the screen and to a report file at the same time."""
+
+    def __init__(self, screen, f):
+        self.screen, self.f = screen, f
+
+    def write(self, text):
+        self.screen.write(text)
+        self.f.write(text)
+        self.f.flush()
+
+    def flush(self):
+        self.screen.flush()
+        self.f.flush()
+
+
+def run_saved(func, args):
+    """Run info/mode06 and keep a copy of the output in <outdir>/<cmd>-<date>-<time>.txt"""
+    os.makedirs(args.outdir, exist_ok=True)
+    now = datetime.now()
+    path = os.path.join(args.outdir, f"{args.cmd}-{now:%Y%m%d-%H%M%S}.txt")
+    screen = sys.stdout
+    with open(path, "w", encoding="utf-8") as f:
+        sys.stdout = Tee(screen, f)
+        try:
+            print(f"{args.cmd} report, {now:%Y-%m-%d %H:%M:%S}")
+            func(args)
+        except SystemExit as e:            # e.g. adapter not found: keep the reason in the file
+            f.write(f"{e}\n")
+            raise
+        finally:
+            sys.stdout = screen
+    print(f"\nSaved to {path}")
 
 
 # --------------------------------------------------------------------------- adapter
@@ -471,8 +508,9 @@ def main():
     ap.add_argument("-v", "--verbose", action="store_true", help="print every adapter exchange")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("ports")
-    sub.add_parser("info")
-    sub.add_parser("mode06")
+    for name in ("info", "mode06"):
+        rp = sub.add_parser(name)
+        rp.add_argument("--outdir", default="logs", help="where the timestamped report is saved")
     lg = sub.add_parser("log")
     lg.add_argument("--duration", type=float, help="seconds (default: until Ctrl+C)")
     lg.add_argument("--pids", help="comma list of names to log, e.g. RPM,ECT,LTFT1 (default: all supported)")
@@ -486,7 +524,11 @@ def main():
     sc.add_argument("--repeat", type=int, default=2, help="reads per answering ID (to spot live values)")
     sc.add_argument("--outdir", default="logs")
     args = ap.parse_args()
-    {"ports": cmd_ports, "info": cmd_info, "log": cmd_log, "mode06": cmd_mode06, "scan": cmd_scan}[args.cmd](args)
+    func = {"ports": cmd_ports, "info": cmd_info, "log": cmd_log, "mode06": cmd_mode06, "scan": cmd_scan}[args.cmd]
+    if args.cmd in ("info", "mode06"):
+        run_saved(func, args)
+    else:
+        func(args)
 
 
 if __name__ == "__main__":

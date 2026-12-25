@@ -13,15 +13,39 @@ sudo usermod -aG dialout $USER     # then log out and back in
 ```
 
 ## Use (ignition on, ideally engine running)
+Every command below except `ports` saves its own timestamped file in `logs/`. You don't need to add `> file.txt`.
+
+| Command | What it does | Saved as |
+|---|---|---|
+| `python obd_logger.py ports` | Check the adapter is seen | (screen only) |
+| `python obd_logger.py info` | VIN, readiness monitors (incl. catalyst), engine fault codes | `logs/info-<date>-<time>.txt` |
+| `python obd_logger.py mode06` | On-board test results: catalyst, O2 sensors, misfire counts per cylinder | `logs/mode06-<date>-<time>.txt` |
+| `python obd_logger.py log` | All supported engine values, Ctrl+C to stop | `logs/obd-<date>-<time>.csv` |
+
+`info` and `mode06` print to the screen as well, and end with a `Saved to ...` line. If you don't see
+that line, nothing was completed. `info` files contain the VIN, so remove it before sharing them publicly.
+
+To log only some values for a fixed time:
 ```
-python obd_logger.py ports            # check the adapter is seen
-python obd_logger.py info             # VIN, readiness monitors (incl. catalyst), engine fault codes
-python obd_logger.py log              # log all supported engine values to logs/obd-<time>.csv, Ctrl+C to stop
 python obd_logger.py log --duration 300 --pids RPM,ECT,MAF,LTFT1,STFT1,O2S11,O2S12,SPEED,LOAD
-python obd_logger.py mode06           # on-board test results: catalyst, O2 sensors, misfire counts per cylinder
 ```
-Add `--port COM5` (Windows) or `--port /dev/ttyUSB0` if auto-detect picks the wrong port,
-and `-v` to see every adapter exchange when debugging.
+Add `--port COM5` (Windows) or `--port /dev/ttyUSB0` before the command name if auto-detect picks the
+wrong port, and `-v` in the same place to see every adapter exchange when debugging:
+`python obd_logger.py --port COM5 -v info`
+
+### Routine for each drive
+Only one command can use the adapter at a time, so run them one after another.
+1. Before driving: `info`, then `mode06` (a few seconds each)
+2. During the drive: `log`. Include about 5 minutes at a steady 60-80 km/h if you can.
+3. After the drive, engine still warm and idling: Ctrl+C to stop `log`, then `mode06` again
+
+### Current checks (fuel trim)
+1. Run `info` and `mode06` with the engine warm.
+2. Check the air filter and clean the airflow (MAF) sensor: MAF cleaner spray only, engine off, let it
+   dry fully. Then `log` the same route again and compare LTFT1 + STFT1 with the earlier logs.
+3. If the trim doesn't drop, have a workshop measure fuel pressure.
+4. Note the date of each refuel and which petrol it was, so trim changes can be matched to it.
+5. Run the gearbox scan below, in Park.
 
 ## Ford extra values (gearbox etc.)
 Standard OBD doesn't include the gearbox clutch data. To find it:
