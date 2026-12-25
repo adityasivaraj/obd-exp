@@ -5,6 +5,7 @@ Vgate vLinker FS USB on a 2016 Ford EcoSport 1.5 Ti-VCT, HS-CAN 500 kbps).
 
 Runs on Windows, Linux and Raspberry Pi. Only dependency: pyserial
     pip install pyserial
+On an Android phone it runs in Termux with one-tap buttons: see android/README.md.
 
 Commands
     python obd_logger.py ports                     list serial ports
@@ -17,6 +18,7 @@ Commands
                                                    read-only discovery of Ford extra data IDs (service 0x22)
 
 Common options: --port COM5 or /dev/ttyUSB0 (auto-detected if omitted), --baud 115200
+                --usb-fd N (Android: USB device handed over by termux-usb; set by android/obd.sh)
 
 SAFETY: this tool only ever sends read services (01, 03, 06, 07, 09, 0A, 22) plus adapter AT
 commands. It never clears codes, writes, resets modules or opens diagnostic sessions.
@@ -24,6 +26,7 @@ Close FORScan before running it: only one program can use the adapter at a time.
 """
 import argparse
 import csv
+import ctypes
 import json
 import os
 import re
@@ -133,9 +136,9 @@ def run_saved(func, args):
 
 # --------------------------------------------------------------------------- adapter
 class ELM:
-    def __init__(self, port, baud, verbose=False):
+    def __init__(self, port, baud, verbose=False, link=None):
         self.verbose = verbose
-        self.ser = serial.Serial(port, baud, timeout=0.05)
+        self.ser = link or serial.Serial(port, baud, timeout=0.05)
         self.header = None
 
     def close(self):
@@ -233,6 +236,151 @@ def _join_isotp(frames):
     return b""
 
 
+# --------------------------------------------------------------------------- Android USB link
+class _DevDesc(ctypes.Structure):
+    _fields_ = [("bLength", ctypes.c_uint8), ("bDescriptorType", ctypes.c_uint8),
+                ("bcdUSB", ctypes.c_uint16), ("bDeviceClass", ctypes.c_uint8),
+                ("bDeviceSubClass", ctypes.c_uint8), ("bDeviceProtocol", ctypes.c_uint8),
+                ("bMaxPacketSize0", ctypes.c_uint8), ("idVendor", ctypes.c_uint16),
+                ("idProduct", ctypes.c_uint16), ("bcdDevice", ctypes.c_uint16),
+                ("iManufacturer", ctypes.c_uint8), ("iProduct", ctypes.c_uint8),
+                ("iSerialNumber", ctypes.c_uint8), ("bNumConfigurations", ctypes.c_uint8)]
+
+
+def _load_libusb():
+    names = ["libusb-1.0.so", os.path.join(os.environ.get("PREFIX", ""), "lib", "libusb-1.0.so")]
+    for name in names:
+        try:
+            lib = ctypes.CDLL(name)
+            break
+        except OSError:
+            pass
+    else:
+        sys.exit("libusb is missing: in Termux run  pkg install libusb")
+    P, I, U8, U16, UI = ctypes.c_void_p, ctypes.c_int, ctypes.c_uint8, ctypes.c_uint16, ctypes.c_uint
+    for fn, res, argt in (
+            ("libusb_set_option", I, [P, I]),
+            ("libusb_init", I, [ctypes.POINTER(P)]),
+            ("libusb_wrap_sys_device", I, [P, ctypes.c_ssize_t, ctypes.POINTER(P)]),
+            ("libusb_get_device", P, [P]),
+            ("libusb_get_device_descriptor", I, [P, ctypes.POINTER(_DevDesc)]),
+            ("libusb_get_max_packet_size", I, [P, U8]),
+            ("libusb_get_string_descriptor_ascii", I, [P, U8, ctypes.c_char_p, I]),
+            ("libusb_set_auto_detach_kernel_driver", I, [P, I]),
+            ("libusb_claim_interface", I, [P, I]),
+            ("libusb_release_interface", I, [P, I]),
+            ("libusb_close", None, [P]),
+            ("libusb_exit", None, [P]),
+            ("libusb_control_transfer", I, [P, U8, U8, U16, U16, ctypes.c_char_p, U16, UI]),
+            ("libusb_bulk_transfer", I, [P, U8, ctypes.c_char_p, I, ctypes.POINTER(I), UI]),
+            ("libusb_error_name", ctypes.c_char_p, [I])):
+        f = getattr(lib, fn)
+        f.restype, f.argtypes = res, argt
+    return lib
+
+
+def ftdi_divisor(baud):
+    """FTDI baud-rate code for FT232R / FT-X chips (3 MHz base clock, 1/8 fractions)."""
+    eighths = round(3000000 * 8 / baud)
+    if eighths <= 8:
+        return 0                                   # 3 Mbaud
+    if eighths <= 12:
+        return 1                                   # 2 Mbaud
+    whole, frac = divmod(eighths, 8)
+    return whole | ((0, 3, 2, 4, 1, 5, 6, 7)[frac] << 14)
+
+
+class FtdiUsb:
+    """The vLinker FS has an FTDI USB-serial chip. Android apps can't open /dev/ttyUSB*, but
+    termux-usb hands over the USB device itself, so this does the small part of the FTDI driver
+    we need through libusb. It offers the same calls ELM makes on serial.Serial."""
+    EP_IN, EP_OUT = 0x81, 0x02
+
+    def __init__(self, fd, timeout=0.05):
+        self.timeout = timeout
+        self.buf = b""
+        self.lib = lib = _load_libusb()
+        self.ctx, self.h = ctypes.c_void_p(), ctypes.c_void_p()
+        lib.libusb_set_option(None, 2)             # NO_DEVICE_DISCOVERY: needed without root
+        self._check(lib.libusb_init(ctypes.byref(self.ctx)), "start libusb")
+        self._check(lib.libusb_wrap_sys_device(self.ctx, fd, ctypes.byref(self.h)), "open the USB device")
+        dev = lib.libusb_get_device(self.h)
+        d = _DevDesc()
+        lib.libusb_get_device_descriptor(dev, ctypes.byref(d))
+        name = ctypes.create_string_buffer(64)
+        n = lib.libusb_get_string_descriptor_ascii(self.h, d.iProduct, name, 64) if d.iProduct else 0
+        self.name = f"{d.idVendor:04x}:{d.idProduct:04x} {name.value[:max(n, 0)].decode('ascii', 'replace')}".strip()
+        if d.idVendor != 0x0403:
+            print(f"Warning: USB device {self.name} is not an FTDI chip; this link may not work.")
+        self.mps = lib.libusb_get_max_packet_size(dev, self.EP_IN)
+        if self.mps <= 2:
+            self.mps = 64
+        lib.libusb_set_auto_detach_kernel_driver(self.h, 1)
+        self._check(lib.libusb_claim_interface(self.h, 0), "claim the USB interface")
+        self.claimed = True
+        for req, val in ((0, 0), (1, 0x0303), (2, 0), (4, 0x0008), (9, 2), (0, 1), (0, 2)):
+            self._ctrl(req, val)   # reset, DTR+RTS on, no flow control, 8N1, 2 ms latency, purge
+
+    def _check(self, rc, what):
+        if rc < 0:
+            err = self.lib.libusb_error_name(rc).decode()
+            raise serial.SerialException(f"could not {what}: {err}")
+        return rc
+
+    def _ctrl(self, req, value, index=0):
+        self._check(self.lib.libusb_control_transfer(self.h, 0x40, req, value, index, None, 0, 1000),
+                    f"configure the adapter (request {req})")
+
+    def set_baud(self, baud):
+        div = ftdi_divisor(baud)
+        self._ctrl(3, div & 0xFFFF, div >> 16)
+
+    def _pull(self, ms):
+        """One bulk read. Every USB packet starts with 2 FTDI status bytes: drop them."""
+        size = self.mps * 4
+        raw = ctypes.create_string_buffer(size)
+        got = ctypes.c_int(0)
+        rc = self.lib.libusb_bulk_transfer(self.h, self.EP_IN, raw, size, ctypes.byref(got), max(1, int(ms)))
+        if rc < 0 and rc != -7:                    # -7 = timeout, data so far is still valid
+            self._check(rc, "read from the adapter")
+        data = raw.raw[:got.value]
+        self.buf += b"".join(data[i + 2:i + self.mps] for i in range(0, len(data), self.mps))
+
+    def read(self, size=1):
+        end = time.time() + self.timeout
+        while not self.buf:
+            left = end - time.time()
+            if left <= 0:
+                break
+            self._pull(left * 1000)
+        out, self.buf = self.buf[:size], self.buf[size:]
+        return out
+
+    def write(self, data):
+        sent = 0
+        while sent < len(data):
+            got = ctypes.c_int(0)
+            chunk = bytes(data[sent:])
+            rc = self.lib.libusb_bulk_transfer(self.h, self.EP_OUT, chunk, len(chunk), ctypes.byref(got), 1000)
+            if rc < 0:
+                self._check(rc, "write to the adapter")
+            sent += got.value
+        return sent
+
+    def reset_input_buffer(self):
+        self._ctrl(0, 1)
+        self.buf = b""
+
+    def close(self):
+        if not self.h:
+            return
+        if getattr(self, "claimed", False):
+            self.lib.libusb_release_interface(self.h, 0)
+        self.lib.libusb_close(self.h)
+        self.lib.libusb_exit(self.ctx)
+        self.h = None
+
+
 # --------------------------------------------------------------------------- helpers
 def find_port():
     ports = list(serial.tools.list_ports.comports())
@@ -245,11 +393,35 @@ def find_port():
     return max(ports, key=score).device
 
 
+def _bauds(args):
+    return [args.baud] + [b for b in (115200, 38400, 500000, 2000000) if b != args.baud]
+
+
+def connect_usb(args):
+    try:
+        link = FtdiUsb(args.usb_fd)
+    except serial.SerialException as e:
+        sys.exit(f"USB adapter: {e}\n(Unplug and replug the adapter, then try again. "
+                 "Close any other OBD app first.)")
+    print("USB device:", link.name)
+    for baud in _bauds(args):
+        link.set_baud(baud)
+        elm = ELM(None, baud, args.verbose, link=link)
+        ident, volts = elm.init()
+        if "ELM" in ident.upper() or "V" in volts.upper():
+            print(f"Adapter on USB @ {baud}: {ident}   battery {volts}")
+            return elm
+    link.close()
+    sys.exit("No ELM327-compatible reply over USB. Is the adapter plugged into the car?")
+
+
 def connect(args):
+    if args.usb_fd is not None:
+        return connect_usb(args)
     port = args.port or find_port()
     if not port:
         sys.exit("No serial port found. Plug in the adapter, or pass --port (e.g. COM5 or /dev/ttyUSB0).")
-    for baud in [args.baud] + [b for b in (115200, 38400, 500000, 2000000) if b != args.baud]:
+    for baud in _bauds(args):
         try:
             elm = ELM(port, baud, args.verbose)
         except serial.SerialException as e:
@@ -329,6 +501,10 @@ def read_dtcs(elm, svc):
 
 # --------------------------------------------------------------------------- commands
 def cmd_ports(args):
+    if args.usb_fd is not None:                    # Android: no serial ports, just test the adapter
+        connect(args).close()
+        print("Adapter OK.")
+        return
     for p in serial.tools.list_ports.comports():
         print(f"{p.device:15} {p.description}  [{p.hwid}]")
     print("auto-pick:", find_port())
@@ -506,6 +682,9 @@ def main():
     ap.add_argument("--port")
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("-v", "--verbose", action="store_true", help="print every adapter exchange")
+    env_fd = os.environ.get("TERMUX_USB_FD")
+    ap.add_argument("--usb-fd", type=int, default=int(env_fd) if env_fd else None,
+                    help="Android: USB file descriptor from termux-usb (android/obd.sh sets it)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("ports")
     for name in ("info", "mode06"):
@@ -525,10 +704,13 @@ def main():
     sc.add_argument("--outdir", default="logs")
     args = ap.parse_args()
     func = {"ports": cmd_ports, "info": cmd_info, "log": cmd_log, "mode06": cmd_mode06, "scan": cmd_scan}[args.cmd]
-    if args.cmd in ("info", "mode06"):
-        run_saved(func, args)
-    else:
-        func(args)
+    try:
+        if args.cmd in ("info", "mode06"):
+            run_saved(func, args)
+        else:
+            func(args)
+    except KeyboardInterrupt:                      # Ctrl+C or the Stop button during info/mode06
+        sys.exit("\nStopped.")
 
 
 if __name__ == "__main__":

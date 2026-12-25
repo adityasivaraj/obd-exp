@@ -1,6 +1,7 @@
 # OBD logger (EcoSport + vLinker FS)
 
-Read-only logger for ELM327-type adapters. Works on Windows, Linux and Raspberry Pi.
+Read-only logger for ELM327-type adapters. Works on Windows, Linux and Raspberry Pi, and on an
+Android phone with one-tap buttons (see [android/README.md](android/README.md)).
 Close FORScan first: only one program can use the adapter at a time.
 
 ## Setup
