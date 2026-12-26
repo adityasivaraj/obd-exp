@@ -7,21 +7,40 @@ directly, through Termux's `termux-usb`.
 ## One-time setup
 1. Install **Termux**, **Termux:API** and **Termux:Widget**, all three from F-Droid
    (https://f-droid.org). Don't mix them with the Play Store versions: they won't work together.
-2. Open Termux and get the code:
-   ```
-   pkg install -y git
-   git clone https://github.com/adityasivaraj/obd-exp.git ~/obd-exp
-   ```
-   (If the repository is private, Git asks for your GitHub username and a personal access token.)
-3. Run the setup. It installs Python, libusb and pyserial, creates the buttons and asks for storage access
-   (tap Allow):
+2. Get the code into Termux, either way:
+   - **From the PC over USB (adb)**, with USB debugging on. In PowerShell, from this project folder:
+     ```powershell
+     $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+     & $adb shell mkdir -p /sdcard/Download/obd-exp/android
+     & $adb push obd_logger.py README.md custom_dids.example.json /sdcard/Download/obd-exp/
+     & $adb push android/. /sdcard/Download/obd-exp/android/
+     ```
+     Then in Termux (run `termux-setup-storage` first if Termux has never had storage access):
+     ```
+     cp -r /sdcard/Download/obd-exp ~/
+     ```
+     You can delete `Download/obd-exp` on the phone afterwards.
+   - **From GitHub**, in Termux:
+     ```
+     pkg install -y git
+     git clone https://github.com/adityasivaraj/obd-exp.git ~/obd-exp
+     ```
+     (If the repository is private, Git asks for your GitHub username and a personal access token.)
+3. Run the setup in Termux. It first brings all Termux packages up to date (installing new packages on an
+   out-of-date Termux breaks Python's pip). Your changed config files are kept. Then it installs Python,
+   libusb and pyserial, creates the buttons and asks for storage access (tap Allow). The first run can take
+   several minutes:
    ```
    bash ~/obd-exp/android/setup.sh
    ```
 4. Add the buttons: long-press the home screen > **Widgets** > **Termux:Widget**, drag it onto the
    home screen. To get single buttons instead of a list, use the 1x1 "Termux shortcut" widget, once per button.
 5. Recommended for long logs: Settings > Apps > Termux > Battery > **Unrestricted**. Without it,
-   Samsung may pause Termux when the screen is off.
+   Samsung may pause Termux when the screen is off. Or, from the PC over adb:
+   ```powershell
+   & $adb shell dumpsys deviceidle whitelist +com.termux
+   & $adb shell cmd appops set com.termux RUN_ANY_IN_BACKGROUND allow
+   ```
 
 ## Buttons
 | Button | Does | Saved in Documents/OBD as |
@@ -40,12 +59,29 @@ Only one command can use the adapter at a time.
 The first time, and usually after replugging, Android asks whether Termux:API may use the
 USB device: tap **OK**.
 
-Files are in **My Files > Internal storage > Documents > OBD**. Copy them to the PC's `logs/` folder
-to analyse or commit them. `info` files contain the VIN.
+## Getting the files onto the PC
+Files are saved on the phone in **My Files > Internal storage > Documents > OBD**, with the same
+timestamped names as on the PC. If Termux has no storage access they go to `~/obd-exp/logs` instead,
+and the window says so. `info` files contain the VIN, so keep them out of anything you post publicly.
+
+**Over adb (best):** connect the phone with USB debugging on, and in PowerShell from this project folder:
+```powershell
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" pull /sdcard/Documents/OBD/. logs/
+```
+This copies the whole folder into `logs/`. Files already copied are overwritten with identical copies,
+so it's safe to run after every drive.
+
+**Without adb:** with the phone set to file transfer, open **This PC > Galaxy S23 > Internal storage >
+Documents > OBD** in File Explorer and drag the files into `logs/`. Or select them in My Files and
+share them with Quick Share or Google Drive.
+
+## Updating the code on the phone
+- Copied over adb: push the files again as in setup step 2, then in Termux
+  `cp -r /sdcard/Download/obd-exp ~/` (overwrites the old files) and `bash ~/obd-exp/android/setup.sh`.
+- Cloned from GitHub: `cd ~/obd-exp && git pull`, then `bash android/setup.sh`.
 
 ## Good to know
 - The phone can't charge while the adapter is in its USB-C port. A long log uses some battery.
-- To update the code later: `cd ~/obd-exp && git pull`, then `bash android/setup.sh` again.
 - Extra options work by hand in Termux, for example
   `~/obd-exp/android/obd.sh log --duration 300 --pids RPM,ECT,MAF,LTFT1,STFT1`
   or `~/obd-exp/android/obd.sh -v ports` to see every adapter exchange.

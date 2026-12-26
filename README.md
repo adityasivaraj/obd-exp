@@ -48,6 +48,18 @@ Only one command can use the adapter at a time, so run them one after another.
 4. Note the date of each refuel and which petrol it was, so trim changes can be matched to it.
 5. Run the gearbox scan below, in Park.
 
+## Android phone
+The same commands run on an Android phone (tested: Galaxy S23, vLinker FS over a USB-C OTG adapter)
+as one-tap home-screen buttons. Setup, buttons and troubleshooting: [android/README.md](android/README.md).
+
+The phone saves everything in **Documents/OBD**. To copy it into `logs/` here, connect the phone with
+USB debugging on and run in PowerShell from this folder:
+```powershell
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" pull /sdcard/Documents/OBD/. logs/
+```
+Without adb, drag the files from **This PC > Galaxy S23 > Internal storage > Documents > OBD** in
+File Explorer, or share them from the phone with Quick Share or Google Drive.
+
 ## Ford extra values (gearbox etc.)
 Standard OBD doesn't include the gearbox clutch data. To find it:
 ```

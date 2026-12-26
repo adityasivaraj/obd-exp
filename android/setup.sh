@@ -4,6 +4,9 @@
 set -e
 HERE="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 
+echo "== Updating Termux packages (new packages on an out-of-date Termux break, e.g. Python's pip)"
+pkg upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold   # keep your configs
+
 echo "== Installing Python, libusb and the Termux:API tools"
 pkg install -y python libusb termux-api
 pip install pyserial

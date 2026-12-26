@@ -25,8 +25,10 @@ commands. It never clears codes, writes, resets modules or opens diagnostic sess
 Close FORScan before running it: only one program can use the adapter at a time.
 """
 import argparse
+import contextlib
 import csv
 import ctypes
+import io
 import json
 import os
 import re
@@ -36,9 +38,17 @@ from datetime import datetime
 
 try:
     import serial
-    import serial.tools.list_ports
 except ImportError:
     sys.exit("pyserial is missing: run  pip install pyserial")
+try:
+    with contextlib.redirect_stderr(io.StringIO()):    # it prints a warning on Android
+        from serial.tools import list_ports
+except ImportError:          # Android: pyserial can't list ports there, and the USB link doesn't need it
+    list_ports = None
+
+
+def comports():
+    return list_ports.comports() if list_ports else []
 
 ALLOWED_SERVICES = {0x01, 0x03, 0x06, 0x07, 0x09, 0x0A, 0x22}
 
@@ -383,7 +393,7 @@ class FtdiUsb:
 
 # --------------------------------------------------------------------------- helpers
 def find_port():
-    ports = list(serial.tools.list_ports.comports())
+    ports = list(comports())
     if not ports:
         return None
     def score(p):
@@ -505,7 +515,7 @@ def cmd_ports(args):
         connect(args).close()
         print("Adapter OK.")
         return
-    for p in serial.tools.list_ports.comports():
+    for p in comports():
         print(f"{p.device:15} {p.description}  [{p.hwid}]")
     print("auto-pick:", find_port())
 
