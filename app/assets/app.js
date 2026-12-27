@@ -1,0 +1,633 @@
+/* Drive Coach UI. Talks to the Android side through window.Android (see MainActivity.Bridge).
+ * Also works in a desktop browser for looking at logs: open index.html and pick CSV files. */
+(function () {
+  "use strict";
+  const N = window.Android || null;
+  const A = window.DriveAnalysis;
+  const $ = (s, el) => (el || document).querySelector(s);
+  const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const store = {
+    get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage full or blocked */ } },
+  };
+
+  // ------------------------------------------------------------------ settings
+  const DEFAULTS = { fuel: "E20", price: 103, currency: "₹", mass: 1350, autoStart: true, musicOnStart: false, keepScreen: true, dir: "" };
+  let S = Object.assign({}, DEFAULTS);
+  try { S = Object.assign(S, N ? JSON.parse(N.getSettings()) : store.get("settings") || {}); } catch (e) { /* defaults */ }
+  function saveSettings() {
+    const out = Object.assign({}, S); delete out.dir;
+    if (N) N.setSettings(JSON.stringify(out)); else store.set("settings", out);
+  }
+  const opts = (name) => ({ fuel: S.fuel, price: +S.price || 0, mass: +S.mass || 1350, name });
+  const optKey = () => `${S.fuel}|${S.price}|${S.mass}`;
+
+  // ------------------------------------------------------------------ formatting
+  const f1 = (x) => (x == null || isNaN(x) ? "–" : (+x).toFixed(1));
+  const f0 = (x) => (x == null || isNaN(x) ? "–" : Math.round(x).toString());
+  const fKm = (km) => (km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(km < 10 ? 2 : 1)} km`);
+  const fDur = (s) => A.fmtDur(s || 0);
+  const fClock = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const fDay = (ms) => new Date(ms).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+  const fMoney = (x) => (S.price > 0 && x != null ? `${S.currency}${x < 10 ? x.toFixed(1) : Math.round(x)}` : "");
+  const fMl = (ml) => (ml >= 1000 ? `${(ml / 1000).toFixed(2)} L` : `${Math.round(ml)} mL`);
+  const ratingOf = (score) => (score == null ? "none" : score >= 75 ? "good" : score >= 55 ? "fair" : "poor");
+  const RATING_TEXT = { good: "Efficient", fair: "Average", poor: "Inefficient" };
+  function nameTime(name) {
+    const m = /(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/.exec(name || "");
+    return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : null;
+  }
+
+  let toastTimer;
+  function toast(msg) {
+    const t = $("#toast"); t.textContent = msg; t.classList.add("on");
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), 3200);
+  }
+
+  // ------------------------------------------------------------------ navigation
+  let view = "drive", reportOpen = false;
+  function show(v) {
+    view = v;
+    $$(".view:not(.full)").forEach((el) => el.classList.toggle("hidden", el.id !== "v-" + v));
+    $$("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+    if (v === "trips") renderTrips();
+    if (v === "settings") renderSettings();
+    if (v === "drive" && liveMap) setTimeout(() => liveMap.invalidateSize(), 50);
+  }
+  $$("#tabs button").forEach((b) => b.addEventListener("click", () => { if (reportOpen) closeReport(); show(b.dataset.v); }));
+
+  // ------------------------------------------------------------------ live drive
+  let lastIdleHtml = "", st = { state: "idle" }, liveMap = null, livePath = null, liveDot = null, trackLen = 0, lastState = "", startClicked = 0;
+  const ICON_SVG = {
+    good: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12l5 5 9-10"/></svg>',
+    warn: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 8v5M12 17h0"/><circle cx="12" cy="12" r="9"/></svg>',
+  };
+
+  function coach(s) {
+    const v = s.v || {}, spd = v.SPEED || 0;
+    if (v.ECT != null && v.ECT < 60 && spd > 3) return ["info", "Engine still warming up: drive gently for the first few minutes."];
+    if (s.pedal != null && s.pedal > 55 && spd > 2) return ["bad", "Easy on the pedal: hard acceleration costs the most fuel."];
+    if (v.RPM > 3000) return ["warn", "High revs. Ease off so the gearbox shifts up."];
+    if (spd > 92) return ["warn", "Above 90 km/h, air drag rises steeply. 80–90 is the sweet spot."];
+    if (s.idleNow > 60) return ["warn", `Stopped for ${fDur(s.idleNow)}. If the wait will be longer, switch off.`];
+    if (s.coasting) return ["good", "Coasting: the engine is using no fuel right now."];
+    if (s.ikmpl != null && spd > 20) {
+      const ref = A.refKmpl(spd, A.FUELS[S.fuel]);
+      if (s.ikmpl >= ref) return ["good", `Efficient: ${f1(s.ikmpl)} km/L at this speed.`];
+      if (s.ikmpl < 0.5 * ref) return ["warn", "Lots of fuel for this speed. Hold the pedal steady."];
+    }
+    return null;
+  }
+
+  function renderLive() {
+    const el = $("#live");
+    const s = st;
+    $("#chip-adapter").innerHTML = `<i class="dot ${s.state === "recording" ? "ok" : s.state === "error" ? "bad" : s.state === "connecting" ? "warn" : ""}"></i><span>${s.state === "recording" ? esc((s.volts || "").replace(/\s+/g, "") || "Adapter") : "Adapter"}</span>`;
+    const g = s.gps;
+    $("#chip-gps").innerHTML = `<i class="dot ${g ? (g.age < 5 && g.acc < 25 ? "ok" : "warn") : ""}"></i><span>${g ? "±" + f0(g.acc) + " m" : "GPS"}</span>`;
+
+    if (s.state === "recording") {
+      if (lastState !== "recording") {
+        el.innerHTML = `
+          <div class="card">
+            <div class="row between" style="margin-bottom:10px"><span class="chip"><i class="dot rec"></i><b id="l-time" class="num">0:00</b></span><span class="small muted num" id="l-rate"></span></div>
+            <div class="hero">
+              <div><div class="label">Speed</div><div class="big num" id="l-speed">0<small>km/h</small></div></div>
+              <div><div class="label" id="l-ilabel">Right now</div><div class="mid num" id="l-inst">–</div><div class="meter"><i id="l-meter" style="width:0"></i></div></div>
+            </div>
+            <div id="l-coach"></div>
+          </div>
+          <div class="card">
+            <div class="grid two" style="margin-bottom:8px">
+              <div class="stat"><span>Distance</span><b id="l-km">0 m</b></div>
+              <div class="stat"><span>Trip average</span><b id="l-kmpl">–</b></div>
+              <div class="stat"><span>Fuel used</span><b id="l-fuel">0 mL</b></div>
+              <div class="stat"><span>Cost</span><b id="l-cost">–</b></div>
+            </div>
+            <div class="grid">
+              <div class="stat"><span>RPM</span><b id="l-rpm">–</b></div>
+              <div class="stat"><span>Coolant</span><b id="l-ect">–</b></div>
+              <div class="stat"><span>Pedal</span><b id="l-pedal">–</b></div>
+              <div class="stat"><span>Fuel rate</span><b id="l-lph">–</b></div>
+              <div class="stat"><span>Coasted</span><b id="l-coast">–</b></div>
+              <div class="stat"><span>Idle</span><b id="l-idle">–</b></div>
+            </div>
+            <div class="map" id="l-map"></div>
+          </div>
+          <button class="btn danger block" id="l-stop" style="margin-bottom:12px">Stop and save drive</button>`;
+        $("#l-stop").onclick = () => { N && N.stopDrive(); $("#l-stop").disabled = true; $("#l-stop").textContent = "Saving…"; };
+        initLiveMap();
+        if (N && S.keepScreen) N.keepScreenOn(true);
+      }
+      const v = s.v || {};
+      const m = Math.floor(s.elapsed / 60), sec = Math.floor(s.elapsed % 60);
+      $("#l-time").textContent = m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
+      $("#l-rate").textContent = `${f1(s.rate)} readings/s`;
+      $("#l-speed").innerHTML = `${f0(v.SPEED || 0)}<small>km/h</small>`;
+      const spd = v.SPEED || 0;
+      if (spd > 3 && s.ikmpl != null) {
+        $("#l-ilabel").textContent = "Right now";
+        $("#l-inst").innerHTML = `${s.ikmpl >= 99 ? "99+" : f1(s.ikmpl)}<small>km/L</small>`;
+        const ref = A.refKmpl(spd, A.FUELS[S.fuel]), r = s.ikmpl / ref;
+        $("#l-meter").style.width = Math.min(100, r * 70) + "%";
+        $("#l-meter").style.background = r >= 0.95 ? "var(--good)" : r >= 0.7 ? "var(--fair)" : "var(--poor)";
+      } else {
+        $("#l-ilabel").textContent = "Standing";
+        $("#l-inst").innerHTML = `${s.lph != null ? f1(s.lph) : "–"}<small>L/h</small>`;
+        $("#l-meter").style.width = "0";
+      }
+      const c = coach(s);
+      $("#l-coach").innerHTML = c ? `<div class="coach ${c[0]}">${c[0] === "good" ? ICON_SVG.good : ICON_SVG.warn}<span>${esc(c[1])}</span></div>` : "";
+      $("#l-km").textContent = fKm(s.km || 0);
+      $("#l-kmpl").textContent = s.kmpl ? `${f1(s.kmpl)} km/L` : "–";
+      $("#l-fuel").textContent = fMl((s.fuelL || 0) * 1000);
+      $("#l-cost").textContent = fMoney((s.fuelL || 0) * S.price) || "–";
+      $("#l-rpm").textContent = f0(v.RPM);
+      $("#l-ect").textContent = v.ECT != null ? `${f0(v.ECT)} °C` : "–";
+      $("#l-pedal").textContent = s.pedal != null ? `${f0(s.pedal)}%` : "–";
+      $("#l-lph").textContent = s.lph != null ? `${f1(s.lph)} L/h` : "–";
+      $("#l-coast").textContent = fKm(s.coastKm || 0);
+      const it = Math.round(s.idleTotal || 0);
+      $("#l-idle").textContent = it < 60 ? `${it} s` : `${Math.floor(it / 60)}:${String(it % 60).padStart(2, "0")}`;
+      updateLiveMap(s);
+    } else {
+      if (lastState === "recording") {
+        if (N) N.keepScreenOn(false);
+        if (liveMap) { liveMap.remove(); liveMap = null; }
+        trackLen = 0;
+        if (s.lastDrive) setTimeout(() => openReport(s.lastDrive), 600);
+      }
+      const busy = s.state === "connecting" || s.state === "stopping" || Date.now() - startClicked < 2500 && s.state !== "error";
+      const last = s.lastDrive || (store.get("lastDrive") || null);
+      const sum = last ? summaryFor(last) : null;
+      const html = `
+        <div class="card">
+          ${busy ? `<div class="start-wrap"><div class="spinner"></div><div class="muted" style="margin-top:6px">${esc(s.msg || "Starting…")}</div></div>` : `
+          <div class="start-wrap"><button class="start-btn" id="start"><span>Start drive<small>OBD + GPS</small></span></button></div>
+          ${s.state === "error" ? `<div class="coach bad">${ICON_SVG.warn}<span>${esc(s.msg)}</span></div>` :
+            s.msg ? `<div class="coach info"><span>${esc(s.msg)}</span></div>` :
+            `<p class="small muted" style="text-align:center;margin:0">Plug the vLinker into the car and the phone, then tap Start${S.autoStart ? ", or just plug it in: recording starts by itself" : ""}. Recording continues with the screen off and with YouTube Music open.</p>`}`}
+        </div>
+        ${last ? `<div class="card trip" id="last-drive" role="button">
+            <div class="score ${ratingOf(sum && sum.score)}">${sum ? sum.score : "…"}</div>
+            <div class="grow"><div class="when">Last drive · ${esc(fDay(nameTime(last) || Date.now()))}, ${esc(fClock(nameTime(last) || Date.now()))}</div>
+            <div class="small muted">${sum ? `${fKm(sum.km)} · ${fDur(sum.durS)} · ${sum.kmpl ? f1(sum.kmpl) + " km/L" : "–"}` : "Tap for the analysis"}</div></div>
+            <span class="muted">›</span></div>` : ""}`;
+      if (html === lastIdleHtml && lastState === s.state) return;
+      lastIdleHtml = html;
+      el.innerHTML = html;
+      const sb = $("#start");
+      if (sb) sb.onclick = () => {
+        if (!N) { toast("Recording needs the Android app."); return; }
+        startClicked = Date.now(); N.startDrive(); lastIdleHtml = ""; renderLive();
+      };
+      const ld = $("#last-drive");
+      if (ld) ld.onclick = () => openReport(last);
+    }
+    lastState = s.state;
+  }
+
+  function tiles(map) {
+    map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
+    return L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+      { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
+  }
+
+  function initLiveMap() {
+    if (!window.L) return;
+    liveMap = L.map("l-map", { zoomControl: false, attributionControl: true }).setView([20.6, 78.9], 4);
+    tiles(liveMap).addTo(liveMap);
+    livePath = L.polyline([], { color: css("--accent"), weight: 5, opacity: .9 }).addTo(liveMap);
+    liveDot = L.circleMarker([0, 0], { radius: 7, color: "#fff", weight: 2, fillColor: css("--accent"), fillOpacity: 1 });
+    trackLen = 0;
+  }
+
+  function updateLiveMap(s) {
+    if (!liveMap || !N) return;
+    if (s.trackLen > trackLen) {
+      const pts = JSON.parse(N.track(trackLen));
+      trackLen += pts.length;
+      pts.forEach((p) => livePath.addLatLng([p[0], p[1]]));
+    }
+    if (s.gps) {
+      const ll = [s.gps.lat, s.gps.lon];
+      if (!liveMap.hasLayer(liveDot)) { liveDot.addTo(liveMap); liveMap.setView(ll, 16); }
+      liveDot.setLatLng(ll);
+      if (!liveMap.getBounds().pad(-0.2).contains(ll)) liveMap.panTo(ll);
+    }
+  }
+
+  function poll() {
+    if (N) {
+      try { st = JSON.parse(N.status()); } catch (e) { /* keep last */ }
+      if (st.lastDrive) store.set("lastDrive", st.lastDrive);
+    }
+    renderLive();
+  }
+  setInterval(poll, 1000);
+
+  // music
+  $("#music-open").onclick = () => (N ? N.openMusic() : window.open("https://music.youtube.com"));
+  $$("[data-media]").forEach((b) => b.addEventListener("click", () => N && N.media(b.dataset.media)));
+  if (N && !N.musicInstalled()) $("#music-sub").textContent = "Not installed: opens music.youtube.com";
+
+  // ------------------------------------------------------------------ trips
+  const memFiles = {};   // browser mode: name -> text
+  function listDrives() {
+    if (N) { try { return JSON.parse(N.listDrives()); } catch (e) { return []; } }
+    return Object.keys(memFiles).sort().reverse().map((name) => ({ name, size: memFiles[name].length, mtime: nameTime(name) || 0 }));
+  }
+  async function loadText(name) {
+    if (!N) return memFiles[name];
+    const r = await fetch("/drives/" + encodeURIComponent(name), { cache: "no-store" });
+    if (!r.ok) throw new Error("Could not read " + name);
+    return r.text();
+  }
+  const sumKey = (d) => `sum3:${d.name}:${d.size}:${optKey()}`;
+  function summaryFor(name) {
+    const d = listDrives().find((x) => x.name === name);
+    return d ? store.get(sumKey(d)) : null;
+  }
+  function makeSummary(r) {
+    return { km: r.km, durS: r.durS, kmpl: r.kmpl, score: r.score, fuelL: r.fuelL, cost: r.cost, start: r.start, gps: r.hasGps };
+  }
+
+  let summarizing = false;
+  async function summarizeMissing(list) {
+    if (summarizing) return;
+    summarizing = true;
+    try {
+      for (const d of list) {
+        if (!/^obd-|^imported/i.test(d.name) || store.get(sumKey(d))) continue;
+        try {
+          const r = A.analyze(await loadText(d.name), opts(d.name));
+          store.set(sumKey(d), makeSummary(r));
+        } catch (e) {
+          store.set(sumKey(d), { error: String(e.message || e) });
+        }
+        if (view === "trips" && !reportOpen) renderTrips(true);
+        await new Promise((res) => setTimeout(res, 30));
+      }
+    } finally { summarizing = false; }
+  }
+
+  function renderTrips(fromSummarizer) {
+    const list = listDrives().filter((d) => /\.csv$/i.test(d.name) && !/^scan-/i.test(d.name));
+    const el = $("#trip-list");
+    $("#file-pick").classList.toggle("hidden", !!N);
+    if (!list.length) {
+      el.innerHTML = `<div class="card empty">No drives yet.<br>Tap <b>Start drive</b> on the Drive tab${N ? ", or import older logs with the button above" : ""}.</div>`;
+      $("#totals").innerHTML = "";
+      return;
+    }
+    let tk = 0, tl = 0, tc = 0, nd = 0;
+    el.innerHTML = list.map((d) => {
+      const s = store.get(sumKey(d));
+      const when = (s && s.start) || nameTime(d.name) || d.mtime;
+      if (s && !s.error) { tk += s.km; tl += s.fuelL; tc += s.cost || 0; nd++; }
+      const sub = !s ? "Analysing…" : s.error ? esc(s.error) : `${fKm(s.km)} · ${fDur(s.durS)} · ${s.kmpl ? f1(s.kmpl) + " km/L" : "–"}${s.cost ? " · " + fMoney(s.cost) : ""}${s.gps ? "" : " · no GPS"}`;
+      return `<div class="card trip" data-name="${esc(d.name)}" role="button">
+        <div class="score ${s && !s.error ? ratingOf(s.score) : "none"}">${s && !s.error ? s.score : s ? "!" : "…"}</div>
+        <div class="grow"><div class="when">${esc(fDay(when))}, ${esc(fClock(when))}</div><div class="small muted">${sub}</div></div>
+        <span class="muted">›</span></div>`;
+    }).join("");
+    $$(".trip[data-name]", el).forEach((c) => c.addEventListener("click", () => openReport(c.dataset.name)));
+    $("#totals").innerHTML = nd ? `<div class="card"><div class="grid">
+        <div class="stat"><span>${nd} drive${nd > 1 ? "s" : ""}</span><b>${fKm(tk)}</b></div>
+        <div class="stat"><span>Fuel</span><b>${f1(tl)} L</b></div>
+        <div class="stat"><span>Average</span><b>${tl > 0 ? f1(tk / tl) : "–"} km/L</b></div></div>
+        ${tc > 0 ? `<div class="small muted" style="margin-top:8px">Fuel cost about ${fMoney(tc)} in total.</div>` : ""}</div>` : "";
+    if (!fromSummarizer) summarizeMissing(list);
+  }
+
+  $("#import-btn").onclick = () => (N ? N.importDrives() : $("#file-pick input").click());
+  $("#s-import").onclick = () => N && N.importDrives();
+  $("#file-pick input").addEventListener("change", async (e) => {
+    for (const f of e.target.files) memFiles[f.name] = await f.text();
+    renderTrips();
+  });
+
+  // ------------------------------------------------------------------ report
+  let rep = null, repName = null, repMap = null, repLayers = [], chartMetric = "v";
+  async function openReport(name) {
+    repName = name;
+    reportOpen = true;
+    $("#v-report").classList.remove("hidden");
+    $("#v-report").scrollTop = 0;
+    const when = nameTime(name);
+    $("#report-title").textContent = when ? `${fDay(when)}, ${fClock(when)}` : name;
+    $("#report").innerHTML = `<div class="card"><div class="spinner"></div><p class="muted" style="text-align:center">Analysing the drive…</p></div>`;
+    try {
+      const text = await loadText(name);
+      await new Promise((r) => setTimeout(r, 20));
+      rep = A.analyze(text, opts(name));
+      const d = listDrives().find((x) => x.name === name);
+      if (d) store.set(sumKey(d), makeSummary(rep));
+      if (repName === name) renderReport(rep);
+    } catch (e) {
+      $("#report").innerHTML = `<div class="card"><h2>Couldn't analyse this file</h2><p class="muted">${esc(e.message || e)}</p></div>`;
+    }
+  }
+  function closeReport() {
+    reportOpen = false;
+    $("#v-report").classList.add("hidden");
+    if (repMap) { repMap.remove(); repMap = null; }
+    rep = null;
+    if (view === "trips") renderTrips(true);
+    if (view === "drive") { lastIdleHtml = ""; renderLive(); }
+  }
+  $("#report-back").onclick = closeReport;
+  $("#report-del").onclick = () => {
+    if (!repName || !confirm("Delete this drive? The CSV file is removed from the phone.")) return;
+    if (N) N.deleteDrive(repName); else delete memFiles[repName];
+    if (store.get("lastDrive") === repName) store.set("lastDrive", null);
+    toast("Drive deleted");
+    closeReport();
+    renderTrips();
+  };
+
+  const EVENT_INFO = {
+    hardAccel: ["Hard acceleration", "--fair"], hardBrake: ["Hard braking", "--poor"], longIdle: ["Long idle", "--accent"],
+    highRpm: ["High revs", "--fair"], overspeed: ["Fast cruising", "--poor"],
+  };
+  function eventText(e) {
+    switch (e.type) {
+      case "hardAccel": return `${Math.round(e.v0)}→${Math.round(e.v1)} km/h` + (e.amax > 0 ? `, ${(e.amax / 9.81).toFixed(2)} g` : "") + (e.pmax ? `, pedal ${Math.round(e.pmax)}%` : "");
+      case "hardBrake": return `${Math.round(e.v0)}→${Math.round(e.v1)} km/h, ${(-e.amin / 9.81).toFixed(2)} g`;
+      case "longIdle": return `${fDur(e.dur)} standing, ${fMl(e.fuelG / A.FUELS[S.fuel].density * 1000)}`;
+      case "highRpm": return `up to ${Math.round(e.rmax)} rpm for ${fDur(e.dur)}`;
+      case "overspeed": return `up to ${Math.round(e.vmax)} km/h for ${fDur(e.dur)}`;
+      default: return "";
+    }
+  }
+
+  function renderReport(r) {
+    const when = r.start || nameTime(r.name);
+    const clock = (t) => (when ? fClock(when + t * 1000) : `${Math.round(t / 60)} min`);
+    const rating = ratingOf(r.score);
+    const dens = A.FUELS[S.fuel].density;
+    const ml = (g) => (g / dens) * 1000;
+    const circ = 2 * Math.PI * 42;
+    const bad = r.stretches.filter((s) => s.rating !== "good" && s.extraG / dens * 1000 >= 3).sort((a, b) => b.extraG - a.extraG);
+    const best = r.stretches.filter((s) => s.rating === "good" && s.km >= 0.2).sort((a, b) => b.ratio * Math.sqrt(b.km) - a.ratio * Math.sqrt(a.km)).slice(0, 2);
+    const totalWaste = r.tips.reduce((s, t) => s + t.wasteMl, 0);
+    const pctOf = (km) => (r.km > 0 ? km / r.km * 100 : 0);
+    const kmGood = r.segments.filter((s) => s.rating === "good").reduce((s, x) => s + x.km, 0);
+
+    const stretchCard = (s, showTips) => `
+      <div class="stretch ${s.rating}" data-stretch="${s.id}" role="button">
+        <div class="head"><b>${clock(s.t0)}–${clock(s.t1)} · ${fKm(s.km)}</b><span class="tag ${s.rating}">${RATING_TEXT[s.rating]}</span></div>
+        <div class="small muted">km ${s.km0.toFixed(1)}–${(s.km0 + s.km).toFixed(1)} · ${s.kmpl ? f1(s.kmpl) + " km/L" : "standing"} (expected ~${f1(s.ref)}) · avg ${f0(s.vMov)} km/h moving${s.extraG > 0 && s.rating !== "good" ? ` · <b style="color:var(--poor)">+${fMl(ml(s.extraG))}</b>` : ""}</div>
+        ${showTips ? `<ul>${s.causes.map((c) => `<li>${esc(c.text)}${c.ml >= 1 ? ` <span class="muted">(${fMl(c.ml)})</span>` : ""}</li>`).join("")}</ul>
+        ${s.causes.length ? `<div class="tipline">${esc(s.causes[0].tip)}</div>` : ""}` :
+        s.good.length ? `<div class="small" style="margin-top:4px;color:var(--good)">${esc(s.good.join(" · "))}</div>` : ""}
+      </div>`;
+
+    $("#report").innerHTML = `
+      <div class="card">
+        <div class="ring-wrap">
+          <div class="ring"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="42" fill="none" stroke="var(--card2)" stroke-width="10"/>
+            <circle cx="50" cy="50" r="42" fill="none" stroke="var(--${rating})" stroke-width="10" stroke-linecap="round" stroke-dasharray="${circ * r.score / 100} ${circ}"/></svg><b class="num">${r.score}</b></div>
+          <div class="grow">
+            <div class="label">Drive score</div>
+            <div class="mid num">${r.kmpl ? f1(r.kmpl) : "–"}<small>km/L</small></div>
+            <div class="small muted">Expected ~${f1(r.expectedKmpl)} km/L for this route and traffic. ${Math.round(pctOf(kmGood))}% of the distance was efficient.</div>
+          </div>
+        </div>
+        <div class="grid four" style="margin-top:12px">
+          <div class="stat"><span>Distance</span><b>${fKm(r.km)}</b></div>
+          <div class="stat"><span>Time</span><b>${fDur(r.durS)}</b></div>
+          <div class="stat"><span>Fuel used</span><b>${r.fuelL < 1 ? fMl(r.fuelL * 1000) : f1(r.fuelL) + " L"}</b></div>
+          <div class="stat"><span>Cost</span><b>${fMoney(r.cost) || "–"}</b></div>
+          <div class="stat"><span>Avg moving speed</span><b>${f0(r.movingSpeed)} km/h</b></div>
+          <div class="stat"><span>Top speed</span><b>${f0(r.vmax)} km/h</b></div>
+          <div class="stat"><span>Standing still</span><b>${fDur(r.idleS)}</b></div>
+          <div class="stat"><span>Coasted on zero fuel</span><b>${fKm(r.coastKm)}</b></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Route</h2>
+        ${r.hasGps ? `<div class="map tall" id="r-map"></div>` : `<p class="small muted" style="margin-top:0">No GPS in this log (recorded before this app, or location was off), so there's no map. The stretches are shown by distance.</p>`}
+        <div class="label" style="margin-top:12px">Efficiency along the way</div>
+        <div class="ribbon">${r.segments.map((s) => `<i class="${s.rating}-c" style="flex:${Math.max(0.02, s.km)}" title="${f1(s.kmpl)} km/L"></i>`).join("")}</div>
+        <div class="row between small muted"><span>Start ${when ? fClock(when) : ""}</span><span>${fKm(r.km)}</span></div>
+        <div class="legend"><span><i class="good-c"></i>Efficient</span><span><i class="fair-c"></i>Average</span><span><i class="poor-c"></i>Inefficient</span>${r.events.length ? `<span>● events: tap for details</span>` : ""}</div>
+      </div>
+
+      ${bad.length ? `<div class="card"><h2>Where fuel was lost</h2>
+        <p class="small muted" style="margin:0">Stretches that used more than expected, biggest first. Tap one to see it on the map.</p>
+        ${bad.slice(0, 5).map((s) => stretchCard(s, true)).join("")}</div>` :
+        `<div class="card"><h2>Where fuel was lost</h2><p class="muted" style="margin:0">Nowhere worth mentioning. Every stretch was close to or better than expected.</p></div>`}
+
+      ${best.length ? `<div class="card"><h2>Best stretches</h2>${best.map((s) => stretchCard(s, false)).join("")}</div>` : ""}
+
+      <div class="card"><h2>How to improve</h2>
+        ${r.tips.length ? r.tips.map((t) => `<div class="tip"><div class="row between"><b>${esc(t.title)}</b>${t.wasteMl >= 1 ? `<span class="save small">save ~${fMl(t.wasteMl)}${t.cost >= 0.5 ? " · " + fMoney(t.cost) : ""}</span>` : ""}</div>
+          <div class="small" style="margin-top:4px">${esc(t.text)}</div></div>`).join("") : `<p class="muted" style="margin:0">Smooth drive: no harsh acceleration, hard braking or long idling found.</p>`}
+        ${totalWaste >= 5 ? `<p class="small muted" style="margin-bottom:0">Together about ${fMl(totalWaste)} on this drive (${Math.round(totalWaste / (r.fuelL * 1000) * 100)}% of the fuel used).</p>` : ""}
+      </div>
+
+      <div class="card">
+        <div class="seg-tabs" id="chart-tabs">
+          <button data-m="v" class="${chartMetric === "v" ? "on" : ""}">Speed</button>
+          <button data-m="kmpl" class="${chartMetric === "kmpl" ? "on" : ""}">km/L</button>
+          <button data-m="rpm" class="${chartMetric === "rpm" ? "on" : ""}">RPM</button>
+          <button data-m="lph" class="${chartMetric === "lph" ? "on" : ""}">L/h</button>
+        </div>
+        <canvas class="chart" id="r-chart"></canvas>
+        <div class="small muted" id="r-chart-read" style="min-height:20px"></div>
+      </div>
+
+      ${r.events.length ? `<div class="card"><h2>Events</h2><div class="tbl-wrap"><table class="tbl">
+        <tr><th>Time</th><th style="text-align:left">What</th><th style="text-align:left">Detail</th></tr>
+        ${r.events.map((e) => `<tr><td>${clock(e.t0)}</td><td style="text-align:left"><span style="color:var(${EVENT_INFO[e.type][1]})">●</span> ${EVENT_INFO[e.type][0]}</td><td style="text-align:left">${esc(eventText(e))}</td></tr>`).join("")}
+        </table></div></div>` : ""}
+
+      <div class="card"><h2>Engine</h2>
+        ${r.notes.map((n) => `<div class="note"><i class="dot ${n.level === "warn" ? "warn" : "ok"}" style="margin-top:7px"></i><div class="small">${esc(n.text)}</div></div>`).join("") || `<p class="small muted">Nothing to report.</p>`}
+        ${!isNaN(r.fuelLevelStart) ? `<div class="note"><i class="dot" style="margin-top:7px"></i><div class="small">Tank ${f0(r.fuelLevelStart)}% → ${f0(r.fuelLevelEnd)}%.</div></div>` : ""}
+      </div>
+
+      <div class="card"><details><summary>All ${r.stretches.length} stretches</summary>
+        ${r.stretches.map((s) => stretchCard(s, s.rating !== "good")).join("")}</details></div>
+      <p class="small muted" style="text-align:center">${esc(r.name)} · ${r.rows} readings · ${esc(r.fuelLabel)}</p>`;
+
+    if (r.hasGps) drawReportMap(r, clock);
+    $$("[data-stretch]").forEach((el) => el.addEventListener("click", () => focusStretch(+el.dataset.stretch)));
+    $$("#chart-tabs button").forEach((b) => b.addEventListener("click", () => {
+      chartMetric = b.dataset.m;
+      $$("#chart-tabs button").forEach((x) => x.classList.toggle("on", x === b));
+      drawChart(r, clock);
+    }));
+    drawChart(r, clock);
+  }
+
+  function drawReportMap(r, clock) {
+    if (!window.L) return;
+    repMap = L.map("r-map", { zoomControl: false });
+    tiles(repMap).addTo(repMap);
+    const col = { good: css("--good"), fair: css("--fair"), poor: css("--poor") };
+    const all = [];
+    repLayers = r.segments.map((s, k) => {
+      if (s.coords.length < 2) return null;
+      all.push(...s.coords);
+      return L.polyline(s.coords, { color: col[s.rating], weight: 6, opacity: .95, lineCap: "round" }).addTo(repMap)
+        .bindPopup(`<b>${clock(s.t0)}–${clock(s.t1)}</b><br>${s.kmpl ? f1(s.kmpl) + " km/L" : "standing"} (expected ~${f1(s.ref)})<br>avg ${f0(s.vMov)} km/h moving`);
+    });
+    r.events.forEach((e) => {
+      if (!e.pos) return;
+      L.circleMarker(e.pos, { radius: 7, color: "#fff", weight: 2, fillColor: css(EVENT_INFO[e.type][1]), fillOpacity: 1 })
+        .addTo(repMap).bindPopup(`<b>${EVENT_INFO[e.type][0]}</b> · ${clock(e.t0)}<br>${esc(eventText(e))}`);
+    });
+    if (all.length) {
+      const flag = (ll, label, color) => L.circleMarker(ll, { radius: 9, color: "#fff", weight: 3, fillColor: color, fillOpacity: 1 }).addTo(repMap).bindTooltip(label);
+      flag(all[0], "Start " + clock(0), "#111");
+      flag(all[all.length - 1], "End " + clock(r.durS), css("--accent"));
+      repMap.fitBounds(L.latLngBounds(all), { padding: [20, 20] });
+    }
+  }
+
+  function focusStretch(id) {
+    const s = rep && rep.stretches.find((x) => x.id === id);
+    if (!s || !repMap) return;
+    const pts = s.segs.flatMap((k) => rep.segments[k].coords);
+    if (pts.length < 2) return;
+    $("#r-map").scrollIntoView({ behavior: "smooth", block: "center" });
+    repMap.fitBounds(L.latLngBounds(pts), { padding: [30, 30], maxZoom: 17 });
+    const hl = L.polyline(pts, { color: "#fff", weight: 12, opacity: .55 }).addTo(repMap);
+    setTimeout(() => repMap && repMap.removeLayer(hl), 2500);
+  }
+
+  function drawChart(r, clock, cursorX) {
+    const cv = $("#r-chart");
+    if (!cv) return;
+    const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+    cv.width = w * dpr; cv.height = h * dpr;
+    const c = cv.getContext("2d");
+    c.scale(dpr, dpr);
+    const s = r.series, ys = s[chartMetric];
+    const pad = { l: 38, r: 6, t: 8, b: 20 }, pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+    const t0 = s.t[0], t1 = s.t[s.t.length - 1] || 1;
+    const X = (t) => pad.l + (t - t0) / Math.max(1, t1 - t0) * pw;
+    let ymax = Math.max(1, ...ys.filter((y) => y != null));
+    if (chartMetric === "kmpl") ymax = Math.min(ymax, 30);
+    const stepY = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000].find((x) => ymax / x <= 4) || 1000;
+    ymax = Math.ceil(ymax / stepY) * stepY;
+    const Y = (y) => pad.t + ph - Math.min(y, ymax) / ymax * ph;
+    const band = { good: css("--good-bg"), fair: css("--fair-bg"), poor: css("--poor-bg") };
+    r.segOfT.forEach(([a, b, rt]) => { c.fillStyle = band[rt]; c.fillRect(X(a), pad.t, Math.max(1, X(b) - X(a)), ph); });
+    c.strokeStyle = css("--line"); c.fillStyle = css("--muted"); c.font = "11px system-ui"; c.lineWidth = 1;
+    for (let y = 0; y <= ymax; y += stepY) {
+      c.beginPath(); c.moveTo(pad.l, Y(y)); c.lineTo(w - pad.r, Y(y)); c.stroke();
+      c.textAlign = "right"; c.fillText(String(y), pad.l - 6, Y(y) + 4);
+    }
+    const ticks = 4;
+    c.textAlign = "center";
+    for (let k = 0; k <= ticks; k++) { const t = t0 + (t1 - t0) * k / ticks; c.fillText(clock(t), Math.min(w - 20, Math.max(pad.l + 14, X(t))), h - 5); }
+    c.strokeStyle = css("--text"); c.lineWidth = 1.6; c.beginPath();
+    let pen = false;
+    for (let i = 0; i < ys.length; i++) {
+      if (ys[i] == null) { pen = false; continue; }
+      const x = X(s.t[i]), y = Y(ys[i]);
+      if (pen) c.lineTo(x, y); else c.moveTo(x, y);
+      pen = true;
+    }
+    c.stroke();
+    const unit = { v: "km/h", kmpl: "km/L", rpm: "rpm", lph: "L/h" }[chartMetric];
+    if (cursorX != null) {
+      const t = t0 + (cursorX - pad.l) / pw * (t1 - t0);
+      let i = 0;
+      while (i < s.t.length - 1 && s.t[i] < t) i++;
+      c.strokeStyle = css("--accent"); c.lineWidth = 1; c.beginPath(); c.moveTo(X(s.t[i]), pad.t); c.lineTo(X(s.t[i]), pad.t + ph); c.stroke();
+      $("#r-chart-read").textContent = `${clock(s.t[i])}: ${ys[i] == null ? "standing" : (chartMetric === "rpm" ? Math.round(ys[i]) : (+ys[i]).toFixed(1)) + " " + unit} · ${Math.round(s.v[i])} km/h`;
+    } else {
+      $("#r-chart-read").textContent = `Background colour = how efficient each stretch was. Touch the chart to read values.`;
+    }
+    cv.onpointerdown = cv.onpointermove = (e) => { if (e.buttons || e.pointerType === "touch") drawChart(r, clock, e.offsetX); };
+  }
+
+  // ------------------------------------------------------------------ health
+  const DTC = {
+    P0010: "Intake camshaft timing actuator circuit (bank 1)", P0011: "Intake cam timing over-advanced", P0012: "Intake cam timing over-retarded",
+    P0101: "Airflow (MAF) sensor range/performance", P0102: "Airflow (MAF) sensor low", P0128: "Thermostat: coolant below regulating temperature",
+    P0130: "O2 sensor circuit (bank 1, sensor 1)", P0171: "System too lean (bank 1)", P0172: "System too rich (bank 1)",
+    P0300: "Random/multiple misfire", P0301: "Misfire cylinder 1", P0302: "Misfire cylinder 2", P0303: "Misfire cylinder 3", P0304: "Misfire cylinder 4",
+    P0420: "Catalyst efficiency below threshold (bank 1)", P0442: "EVAP small leak", P0455: "EVAP large leak", P0456: "EVAP very small leak",
+    P0500: "Vehicle speed sensor", P0562: "System voltage low", P0700: "Gearbox control system (see gearbox codes)",
+  };
+  let healthBusy = false;
+  $("#health-run").onclick = () => {
+    if (!N) { toast("The health check needs the Android app."); return; }
+    healthBusy = true;
+    $("#health-run").disabled = true;
+    $("#health-out").innerHTML = `<div class="card"><div class="spinner"></div><p class="muted" style="text-align:center">Reading the engine computer… (about 20 s)</p></div>`;
+    N.runHealth();
+  };
+  function renderHealth(h) {
+    healthBusy = false;
+    $("#health-run").disabled = false;
+    if (!h.ok) { $("#health-out").innerHTML = `<div class="card"><div class="coach bad">${ICON_SVG.warn}<span>${esc(h.error)}</span></div></div>`; return; }
+    const codes = (label, list) => {
+      if (list == null) return `<div class="note"><i class="dot" style="margin-top:7px"></i><div><b>${label}:</b> no reply</div></div>`;
+      if (!list.length) return `<div class="note"><i class="dot ok" style="margin-top:7px"></i><div><b>${label}:</b> none</div></div>`;
+      return `<div class="note"><i class="dot bad" style="margin-top:7px"></i><div><b>${label}:</b> ${list.map((c) => `<br><span class="num">${esc(c)}</span> <span class="muted">${esc(DTC[c] || "")}</span>`).join("")}</div></div>`;
+    };
+    const fails = (h.mode06 || []).filter((t) => t.result === "FAIL");
+    const volt = parseFloat(h.volts);
+    $("#health-out").innerHTML = `
+      <div class="card">
+        <div class="row between"><h2 style="margin:0">Result</h2><span class="small muted">${esc(h.time)}</span></div>
+        <div class="coach ${h.mil ? "bad" : "good"}">${h.mil ? ICON_SVG.warn : ICON_SVG.good}<span>Check-engine light ${h.mil ? "ON" : "off"}</span></div>
+        <div style="margin-top:10px">${codes("Stored codes", h.stored)}${codes("Pending codes", h.pending)}${codes("Permanent codes", h.permanent)}</div>
+        <div class="note"><i class="dot ${volt < 12.4 ? "warn" : "ok"}" style="margin-top:7px"></i><div><b>Battery:</b> ${esc(h.volts)}${volt < 12.4 ? " <span class='muted'>(engine off, a healthy battery shows 12.4–12.7 V; with the engine running, 13.5–14.7 V means it's charging)</span>" : volt >= 13.2 ? " <span class='muted'>(charging)</span>" : ""}</div></div>
+      </div>
+      <div class="card"><h2>Self-tests (readiness)</h2>
+        ${(h.monitors || []).map((m) => `<div class="row between" style="padding:6px 0;border-top:1px solid var(--line)"><span>${esc(m.name)}</span><span class="tag ${m.complete ? "good" : "fair"}">${m.complete ? "complete" : "not yet"}</span></div>`).join("")}
+        ${(h.monitors || []).some((m) => !m.complete) ? `<p class="small muted" style="margin-bottom:0">"Not yet" isn't a fault: the car hasn't finished that test since codes were last cleared. The catalyst and O2 tests need about 10 minutes of steady 60–90 km/h driving.</p>` : ""}
+      </div>
+      <div class="card"><h2>On-board tests</h2>
+        <p class="small" style="margin-top:0">${fails.length ? `<b style="color:var(--poor)">${fails.length} failed</b>: ${fails.map((t) => esc(t.name || "MID " + t.mid)).join(", ")}` : "No failed tests."} ${(h.mode06 || []).filter((t) => t.result === "not run").length} not run yet.</p>
+        <details><summary>All results</summary><div class="tbl-wrap"><table class="tbl"><tr><th>Test</th><th>TID</th><th>Value</th><th>Min</th><th>Max</th><th>Result</th></tr>
+        ${(h.mode06 || []).map((t) => `<tr><td>${esc(t.name || "MID " + t.mid)}</td><td>${t.tid}</td><td>${t.value}</td><td>${t.min}</td><td>${t.max}</td><td>${esc(t.result)}</td></tr>`).join("")}</table></div></details>
+      </div>
+      <div class="card"><details><summary>Full report</summary><pre class="raw">${esc(h.text)}</pre></details>
+        <p class="small muted" style="margin-bottom:0">Saved as ${esc((h.files || []).join(" and "))} in the logs folder (contains the VIN: keep it private).</p></div>`;
+  }
+
+  // ------------------------------------------------------------------ settings
+  function renderSettings() {
+    $("#s-fuel").value = S.fuel; $("#s-price").value = S.price; $("#s-currency").value = S.currency; $("#s-mass").value = S.mass;
+    $("#s-autoStart").checked = !!S.autoStart; $("#s-musicOnStart").checked = !!S.musicOnStart; $("#s-keepScreen").checked = !!S.keepScreen;
+    $("#s-dir").textContent = S.dir || (N ? "" : "(browser: files you open)");
+    $("#s-import").classList.toggle("hidden", !N);
+  }
+  [["s-fuel", "fuel"], ["s-price", "price", Number], ["s-currency", "currency"], ["s-mass", "mass", Number]].forEach(([id, key, conv]) => {
+    $("#" + id).addEventListener("change", (e) => { S[key] = conv ? conv(e.target.value) || DEFAULTS[key] : e.target.value || DEFAULTS[key]; saveSettings(); });
+  });
+  ["autoStart", "musicOnStart", "keepScreen"].forEach((k) => $("#s-" + k).addEventListener("change", (e) => { S[k] = e.target.checked; saveSettings(); }));
+
+  // ------------------------------------------------------------------ called from Android
+  window.app = {
+    back() {
+      if (reportOpen) { closeReport(); return true; }
+      if (view !== "drive") { show("drive"); return true; }
+      return false;
+    },
+    openReport(name) { show("trips"); openReport(name); },
+    onResume() { poll(); if (view === "trips" && !reportOpen) renderTrips(); },
+    onNative(name, payload) {
+      if (name === "startFailed") { startClicked = 0; toast(payload); st.msg = payload; lastIdleHtml = ""; renderLive(); }
+      else if (name === "started") { startClicked = Date.now(); }
+      else if (name === "toast") toast(payload);
+      else if (name === "imported") { toast(`Imported ${payload} file${payload === "1" ? "" : "s"}`); if (view === "trips") renderTrips(); }
+      else if (name === "health") { try { renderHealth(JSON.parse(payload)); } catch (e) { renderHealth({ ok: false, error: String(e) }); } }
+    },
+  };
+
+  if (!N) { $("#chip-adapter").classList.add("hidden"); $("#chip-gps").classList.add("hidden"); show("trips"); }
+  poll();
+  renderLive();
+})();

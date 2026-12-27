@@ -58,7 +58,17 @@ Background and evidence for each step: [FINDINGS.md](FINDINGS.md).
    pressure.
 6. Run the gearbox scan below, in Park, in chunks (F10).
 
-## Android phone
+## Drive Coach app (Android)
+A standalone phone app that records each drive (OBD + GPS) and analyses it: the route on a map,
+efficient and inefficient stretches with their causes, tips ranked by fuel saved, live coaching, a
+health check and YouTube Music controls. It doesn't need Termux. Install from this folder with the phone
+on USB debugging:
+```powershell
+powershell -ExecutionPolicy Bypass -File app\build.ps1 -Install
+```
+Details: [app/README.md](app/README.md).
+
+## Android phone (Termux buttons)
 The same commands run on an Android phone (tested: Galaxy S23, vLinker FS over a USB-C OTG adapter)
 as one-tap home-screen buttons. Setup, buttons and troubleshooting: [android/README.md](android/README.md).
 

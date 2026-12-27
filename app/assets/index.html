@@ -1,0 +1,107 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Drive Coach</title>
+  <link rel="stylesheet" href="vendor/leaflet.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <!-- Drive (live) -->
+  <section class="view" id="v-drive">
+    <header class="top">
+      <h1>Drive</h1>
+      <span class="chip" id="chip-adapter"><i class="dot"></i><span>Adapter</span></span>
+      <span class="chip" id="chip-gps"><i class="dot"></i><span>GPS</span></span>
+    </header>
+    <div id="live"></div>
+    <div class="card">
+      <div class="music">
+        <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm0 14.5a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13zM10 8.5v7l5.5-3.5L10 8.5z"/></svg></div>
+        <div class="grow">
+          <div style="font-weight:600">YouTube Music</div>
+          <div class="small muted" id="music-sub">Controls whatever is playing</div>
+        </div>
+        <button class="btn primary" id="music-open">Open</button>
+      </div>
+      <div class="row" style="justify-content:center;gap:18px;margin-top:12px">
+        <button class="mbtn" data-media="prev" aria-label="Previous"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zM9.5 12l8.5 6V6z"/></svg></button>
+        <button class="mbtn" data-media="play" aria-label="Play or pause" style="width:60px;height:60px"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7zM4 5h0z"/></svg></button>
+        <button class="mbtn" data-media="next" aria-label="Next"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Trips -->
+  <section class="view hidden" id="v-trips">
+    <header class="top">
+      <h1>Trips</h1>
+      <button class="iconbtn" id="import-btn" aria-label="Import logs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 21h14"/></svg>
+      </button>
+    </header>
+    <div id="totals"></div>
+    <div id="trip-list"></div>
+    <label class="btn block hidden" id="file-pick" style="display:grid;place-items:center">Open a CSV log<input type="file" accept=".csv" multiple hidden></label>
+  </section>
+
+  <!-- Health -->
+  <section class="view hidden" id="v-health">
+    <header class="top"><h1>Car health</h1></header>
+    <div class="card">
+      <p style="margin-top:0">Reads the check-engine light, fault codes, readiness self-tests and on-board test results. Read-only: it never clears codes or changes anything in the car.</p>
+      <p class="small muted">Ignition on (engine running is fine). Not while a drive is being recorded.</p>
+      <button class="btn primary block" id="health-run">Run health check</button>
+    </div>
+    <div id="health-out"></div>
+  </section>
+
+  <!-- Settings -->
+  <section class="view hidden" id="v-settings">
+    <header class="top"><h1>Settings</h1></header>
+    <div class="card" id="settings-form">
+      <div class="field"><div><div>Fuel</div><div class="small muted">Sets the litre conversion</div></div>
+        <select id="s-fuel"><option value="E20">Petrol E20</option><option value="E10">Petrol E10</option><option value="E0">Petrol, no ethanol</option></select></div>
+      <div class="field"><div><div>Fuel price</div><div class="small muted">Per litre</div></div><input type="number" id="s-price" step="0.1" min="0" inputmode="decimal"></div>
+      <div class="field"><div>Currency symbol</div><input type="text" id="s-currency" maxlength="4"></div>
+      <div class="field"><div><div>Car weight with people</div><div class="small muted">kg, for braking and climbing energy</div></div><input type="number" id="s-mass" step="10" min="600" inputmode="numeric"></div>
+      <div class="field"><div><div>Start recording when the adapter is plugged in</div><div class="small muted">Android asks once which app opens it: pick Drive Coach, "Always"</div></div>
+        <label class="switch"><input type="checkbox" id="s-autoStart"><span></span></label></div>
+      <div class="field"><div><div>Open YouTube Music when a drive starts</div></div><label class="switch"><input type="checkbox" id="s-musicOnStart"><span></span></label></div>
+      <div class="field"><div><div>Keep the screen on while recording</div></div><label class="switch"><input type="checkbox" id="s-keepScreen"><span></span></label></div>
+    </div>
+    <div class="card">
+      <h2>Logs</h2>
+      <p class="small muted" style="margin-top:0">Drives are saved as CSV files (same columns as obd_logger.py, plus GPS) in:<br><span id="s-dir" class="num"></span></p>
+      <button class="btn block" id="s-import">Import CSV logs (e.g. from Termux)</button>
+    </div>
+    <div class="card small muted">
+      <p style="margin-top:0"><b style="color:var(--text)">How fuel is worked out.</b> From airflow (MAF) and the engine computer's fuel trims: fuel = MAF ÷ 14.7 × (1 + trims). When you lift off, the engine cuts fuel completely, and that is counted as zero. Each stretch is compared with what a smooth driver gets in this kind of car at the same average speed, allowing for stops, climbs and a cold engine.</p>
+      <p style="margin-bottom:0">Map tiles © OpenStreetMap contributors © CARTO. The app only ever sends read requests to the car.</p>
+    </div>
+  </section>
+
+  <!-- Report (full screen) -->
+  <section class="view full hidden" id="v-report">
+    <header class="top">
+      <button class="iconbtn" id="report-back" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h1 class="sub" id="report-title">Drive</h1>
+      <button class="iconbtn" id="report-del" aria-label="Delete drive"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M9 7V4h6v3m-8 0l1 13h8l1-13"/></svg></button>
+    </header>
+    <div id="report"></div>
+  </section>
+
+  <nav class="tabs" id="tabs">
+    <button data-v="drive" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.5 17a8 8 0 1 1 15 0"/><path d="M12 13l4-4"/></svg>Drive</button>
+    <button data-v="trips"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"/><path d="M8 17h7a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h7"/></svg>Trips</button>
+    <button data-v="health"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg>Health</button>
+    <button data-v="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Settings</button>
+  </nav>
+  <div id="toast"></div>
+
+  <script src="vendor/leaflet.js"></script>
+  <script src="analysis.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
