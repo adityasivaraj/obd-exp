@@ -98,7 +98,7 @@ EXTRA_LEN = {0x01: 4, 0x03: 2, 0x13: 1, 0x1C: 1, 0x41: 4}
 
 MID_NAMES = {
     0x01: "O2 sensor B1S1", 0x02: "O2 sensor B1S2", 0x21: "Catalyst B1",
-    0x31: "EGR", 0x39: "EVAP 0.150in", 0x3A: "EVAP 0.090in", 0x3B: "EVAP 0.040in",
+    0x31: "EGR", 0x35: "VVT B1", 0x39: "EVAP 0.150in", 0x3A: "EVAP 0.090in", 0x3B: "EVAP 0.040in",
     0x3C: "EVAP 0.020in", 0x3D: "Purge flow", 0x41: "O2 heater B1S1", 0x42: "O2 heater B1S2",
     0x81: "Fuel system B1", 0xA1: "Misfire general", 0xA2: "Misfire cyl 1",
     0xA3: "Misfire cyl 2", 0xA4: "Misfire cyl 3", 0xA5: "Misfire cyl 4",
@@ -562,7 +562,8 @@ def cmd_mode06(args):
             mids += [base + i + 1 for i in range(32) if bits & (1 << (31 - i)) and (base + i + 1) % 0x20]
             if not bits & 1:
                 break
-        print("On-board test results (raw units; PASS = min <= value <= max)")
+        print("On-board test results (raw units; PASS = min <= value <= max;")
+        print("  'not run' = value and limits all 0, 'no range' = min above max: the test hasn't run since codes were cleared)")
         print(f"{'MID':4} {'test':20} {'TID':4} {'unit':5} {'value':>7} {'min':>7} {'max':>7}  result")
         for mid in mids:
             p = elm.first("06%02X" % mid, timeout=2)
@@ -574,7 +575,12 @@ def cmd_mode06(args):
                 if r[0] != mid:
                     continue
                 v, lo, hi = _u16(r[3:5]), _u16(r[5:7]), _u16(r[7:9])
-                ok = "PASS" if lo <= v <= hi else "FAIL"
+                if v == lo == hi == 0:
+                    ok = "not run"
+                elif lo > hi:
+                    ok = "no range"
+                else:
+                    ok = "PASS" if lo <= v <= hi else "FAIL"
                 print(f"{mid:02X}   {MID_NAMES.get(mid, ''):20} {r[1]:02X}   {r[2]:02X}    {v:7} {lo:7} {hi:7}  {ok}")
     finally:
         elm.close()

@@ -1,0 +1,17 @@
+info report, 2026-12-27 14:54:56
+USB device: 0403:6015 vLinker FS
+Adapter on USB @ 115200: ELM327V2.3   battery 12.2V
+VIN: MAJAXXMRKAGK09556
+Supported mode-01 PIDs: 01 03 04 05 06 07 0C 0D 0E 0F 10 11 13 14 15 1C 1F 20 21 2E 2F 30 31 33 3C 3E 40 42 43 44 45 46 47 49 4A 4C 52
+  known names: LOAD, ECT, STFT1, LTFT1, RPM, SPEED, SPARKADV, IAT, MAF, TP, O2S11, O2S12, RUNTIME, DIST_MIL, EVAP_PURGE, FUEL_LEVEL, WARMUPS, DIST_CLR, BARO, CAT_TEMP11, MODULE_V, ABS_LOAD, LAMBDA_CMD, TP_REL, AMBIENT, TP_B, APP_D, APP_E, TAC_CMD
+
+Check-engine light: off   stored emission codes: 0
+Readiness monitors (spark-ignition):
+  Misfire                complete
+  Fuel system            complete
+  Components             complete
+  Catalyst               NOT complete
+  O2 sensor              NOT complete
+Stored codes (engine): none
+Pending codes (engine): none
+Permanent codes (engine): ['P0010']

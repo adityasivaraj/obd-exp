@@ -4,6 +4,9 @@ Read-only logger for ELM327-type adapters. Works on Windows, Linux and Raspberry
 Android phone with one-tap buttons (see [android/README.md](android/README.md)).
 Close FORScan first: only one program can use the adapter at a time.
 
+**What the logs have shown so far:** [FINDINGS.md](FINDINGS.md). Add new conclusions there, with the
+log files they came from.
+
 ## Setup
 ```
 pip install pyserial
@@ -24,7 +27,8 @@ Every command below except `ports` saves its own timestamped file in `logs/`. Yo
 | `python obd_logger.py log` | All supported engine values, Ctrl+C to stop | `logs/obd-<date>-<time>.csv` |
 
 `info` and `mode06` print to the screen as well, and end with a `Saved to ...` line. If you don't see
-that line, nothing was completed. `info` files contain the VIN, so remove it before sharing them publicly.
+that line, nothing was completed. In `mode06`, "not run" and "no range" mean that test hasn't produced
+a result since codes were last cleared; only FAIL is a failed test. `info` files contain the VIN, so remove it before sharing them publicly.
 
 To log only some values for a fixed time:
 ```
@@ -40,13 +44,19 @@ Only one command can use the adapter at a time, so run them one after another.
 2. During the drive: `log`. Include about 5 minutes at a steady 60-80 km/h if you can.
 3. After the drive, engine still warm and idling: Ctrl+C to stop `log`, then `mode06` again
 
-### Current checks (fuel trim)
-1. Run `info` and `mode06` with the engine warm.
-2. Check the air filter and clean the airflow (MAF) sensor: MAF cleaner spray only, engine off, let it
+### Current checks
+Background and evidence for each step: [FINDINGS.md](FINDINGS.md).
+1. One drive with at least 10 minutes steady at 60–90 km/h, then idle 1 minute, then `info` and
+   `mode06`. This lets the catalyst, O2 sensor and cam timing self-tests finish (F5, F6).
+2. Note the date of each refuel and which petrol it was (E20 or not), so trim changes can be matched
+   to it (F3).
+3. Run `info` once after the car has stood overnight, before starting, to read the resting battery
+   voltage (F8).
+4. Check the air filter and clean the airflow (MAF) sensor: MAF cleaner spray only, engine off, let it
    dry fully. Then `log` the same route again and compare LTFT1 + STFT1 with the earlier logs.
-3. If the trim doesn't drop, have a workshop measure fuel pressure.
-4. Note the date of each refuel and which petrol it was, so trim changes can be matched to it.
-5. Run the gearbox scan below, in Park.
+5. If the trim stays above about +10% and fuel type doesn't explain it, have a workshop measure fuel
+   pressure.
+6. Run the gearbox scan below, in Park, in chunks (F10).
 
 ## Android phone
 The same commands run on an Android phone (tested: Galaxy S23, vLinker FS over a USB-C OTG adapter)
