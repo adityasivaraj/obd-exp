@@ -14,6 +14,9 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Date;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -37,35 +40,130 @@ final class FuelPrice {
         return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
     }
 
-    static boolean due(Context c) {
-        SharedPreferences p = Store.prefs(c);
-        return p.getBoolean("autoPrice", true) && !today().equals(p.getString("priceDate", "")) && !busy;
+    /** How often to update: "daily", "weekly", "drive" (at the start of every drive) or "manual". */
+    static String mode(SharedPreferences p) {
+        String m = p.getString("priceMode", "");
+        if (m.isEmpty()) m = p.getBoolean("autoPrice", true) ? "daily" : "manual";   // older setting
+        return m;
     }
 
-    /** Look up and save today's price. Returns a short status line. Call off the main thread. */
+    /** A city typed in Settings; empty means "use my location". */
+    static String fixedCity(Context c) {
+        return Store.prefs(c).getString("priceCityFixed", "").trim();
+    }
+
+    /** Whether an automatic update is due. driveStart: called once at the start of a drive. */
+    static boolean due(Context c, boolean driveStart) {
+        if (busy) return false;
+        SharedPreferences p = Store.prefs(c);
+        String mode = mode(p);
+        if ("drive".equals(mode)) return driveStart;
+        // after a failed try, wait half an hour before trying again by itself
+        if (System.currentTimeMillis() - p.getLong("priceTried", 0) < 30 * 60_000L) return false;
+        String last = p.getString("priceDate", "");
+        if ("daily".equals(mode)) return !today().equals(last);
+        if ("weekly".equals(mode)) return daysSince(last) >= 7;
+        return false;
+    }
+
+    private static long daysSince(String day) {
+        try {
+            Date d = new SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(day);
+            return (System.currentTimeMillis() - d.getTime()) / 86_400_000L;
+        } catch (Exception e) {
+            return Long.MAX_VALUE;
+        }
+    }
+
+    private static String slug(String s) {
+        return s.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+    }
+
+    /** Look up and save today's price, and remember the outcome for Settings. Call off the main thread. */
     static String refresh(Context c, double lat, double lon) {
         if (busy) return "Already updating";
+        Store.prefs(c).edit().putLong("priceTried", System.currentTimeMillis()).apply();
+        String r = lookup(c, lat, lon);
+        Store.prefs(c).edit().putString("priceStatus", r).putString("priceStatusDate", today()).apply();
+        return r;
+    }
+
+    /** Other spellings and old names, mapped to the name Business Today uses. */
+    private static final String[][] ALIASES = {
+            {"kochi", "ernakulam"}, {"cochin", "ernakulam"}, {"thiruvananthapuram", "trivandrum"}, {"bangalore", "bengaluru"},
+            {"bengaluru-urban", "bengaluru"}, {"gurugram", "gurgaon"}, {"bombay", "mumbai"}, {"calcutta", "kolkata"}, {"madras", "chennai"},
+            {"mysuru", "mysore"}, {"prayagraj", "allahabad"}, {"belagavi", "belgaum"}, {"kalaburagi", "gulbarga"}, {"calicut", "kozhikode"},
+            {"baroda", "vadodara"}, {"trichur", "thrissur"},
+    };
+
+    private static String alias(String slug) {
+        for (String[] a : ALIASES) if (a[0].equals(slug)) return a[1];
+        return slug;
+    }
+
+    /** The places Business Today has a petrol price page for (about 740 cities, districts and states), kept for a week. */
+    private static Set<String> places(Context c) {
+        SharedPreferences p = Store.prefs(c);
+        String cached = p.getString("pricePlaces", "");
+        if (!cached.isEmpty() && System.currentTimeMillis() - p.getLong("pricePlacesAt", 0) < 7 * 86_400_000L)
+            return new HashSet<>(Arrays.asList(cached.split(",")));
+        String html = get("https://www.businesstoday.in/fuel-price");
+        Set<String> set = new LinkedHashSet<>();
+        if (html != null) {
+            Matcher m = Pattern.compile("petrol-price-in-([a-z0-9-]+)-today").matcher(html);
+            while (m.find()) set.add(m.group(1));
+        }
+        if (set.size() < 50) return cached.isEmpty() ? null : new HashSet<>(Arrays.asList(cached.split(",")));
+        p.edit().putString("pricePlaces", String.join(",", set)).putLong("pricePlacesAt", System.currentTimeMillis()).apply();
+        return set;
+    }
+
+    private static void addName(List<String> out, String name) {
+        if (name == null || name.trim().isEmpty()) return;
+        for (String n : new String[]{name, name.replaceAll("(?i)\\b(urban|rural|district|division|city|corporation|taluk|tehsil)\\b", "")}) {
+            String sl = slug(n);
+            if (!sl.isEmpty() && !out.contains(sl)) out.add(sl);
+        }
+    }
+
+    private static String lookup(Context c, double lat, double lon) {
         busy = true;
         try {
-            List<String> slugs = new ArrayList<>();
-            if (Geocoder.isPresent()) {
+            // names to try, most local first: area, town, district, then the state
+            List<String> names = new ArrayList<>();
+            String fixed = fixedCity(c);
+            if (!fixed.isEmpty()) {
+                addName(names, fixed);
+            } else if (Double.isNaN(lat)) {
+                return "No location yet";
+            } else if (Geocoder.isPresent()) {
                 @SuppressWarnings("deprecation")
-                List<Address> as = new Geocoder(c, Locale.ENGLISH).getFromLocation(lat, lon, 1);
-                if (as != null && !as.isEmpty()) {
-                    Address a = as.get(0);
-                    LinkedHashSet<String> names = new LinkedHashSet<>();
-                    for (String s : new String[]{a.getLocality(), a.getSubAdminArea(), a.getSubLocality()}) {
-                        if (s == null || s.trim().isEmpty()) continue;
-                        names.add(s);
-                        names.add(s.replaceAll("(?i)\\b(urban|district|division|city|corporation)\\b", "").trim());
+                List<Address> as = new Geocoder(c, Locale.ENGLISH).getFromLocation(lat, lon, 5);
+                List<String> states = new ArrayList<>();
+                if (as != null) {
+                    for (Address a : as) {
+                        addName(names, a.getSubLocality());
+                        addName(names, a.getLocality());
                     }
-                    for (String n : names) {
-                        String slug = n.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
-                        if (!slug.isEmpty() && !slugs.contains(slug)) slugs.add(slug);
-                    }
+                    for (Address a : as) addName(names, a.getSubAdminArea());
+                    for (Address a : as) addName(states, a.getAdminArea());
                 }
+                for (String st : states) if (!names.contains(st)) names.add(st);
             }
-            if (slugs.isEmpty()) return "Couldn't work out the city from your location";
+            if (names.isEmpty()) return fixed.isEmpty() ? "Couldn't work out the city from your location" : "Type a city name";
+            List<String> slugs = new ArrayList<>();
+            for (String n : names) {
+                String a = alias(n);
+                if (!slugs.contains(a)) slugs.add(a);
+            }
+            Set<String> known = places(c);
+            if (known != null) {
+                List<String> listed = new ArrayList<>();
+                for (String sl : slugs) if (known.contains(sl)) listed.add(sl);
+                if (listed.isEmpty() && fixed.isEmpty())
+                    return "Business Today has no petrol price for " + String.join(", ", names);
+                if (!listed.isEmpty()) slugs = listed;
+            }
             for (String slug : slugs) {
                 String html = get("https://www.businesstoday.in/fuel-price/petrol-price-in-" + slug + "-today");
                 if (html == null) continue;
@@ -76,7 +174,7 @@ final class FuelPrice {
                 save(c, price, m.group(1).trim());
                 return String.format(Locale.US, "%.2f in %s", price, m.group(1).trim());
             }
-            return "No price page found for " + slugs.get(0);
+            return "No petrol price found for \"" + (fixed.isEmpty() ? names.get(0) : fixed) + "\". Check the city name, or the connection";
         } catch (Exception e) {
             return "Couldn't update the fuel price: " + e.getMessage();
         } finally {

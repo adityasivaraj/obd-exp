@@ -15,10 +15,10 @@
 
   // ------------------------------------------------------------------ settings
   const DEFAULTS = { fuel: "E20", price: 103, currency: "₹", mass: 1350, autoStart: true, musicOnStart: false, keepScreen: true,
-    speakSummary: true, home: "", work: "", dir: "", autoPrice: true, priceCity: "", priceDate: "", priceHistory: "{}",
+    speakSummary: true, home: "", work: "", dir: "", priceMode: "daily", priceCityFixed: "", priceCity: "", priceDate: "", priceHistory: "{}", priceStatus: "", priceStatusDate: "",
     carBt: "", carBtName: "", carAutoOpen: true, carOnDrive: true, carOrientation: "auto", carMaps: "pip", dnd: true, announce: true,
     autoReply: false, autoReplyText: "I'm driving right now, I'll reply when I stop." };
-  const NATIVE_ONLY = ["dir", "priceCity", "priceDate", "priceHistory"];   // written by the app itself
+  const NATIVE_ONLY = ["dir", "priceCity", "priceDate", "priceHistory", "priceStatus", "priceStatusDate"];   // written by the app itself
   let S = Object.assign({}, DEFAULTS);
   try { S = Object.assign(S, N ? JSON.parse(N.getSettings()) : store.get("settings") || {}); } catch (e) { /* defaults */ }
   /** Save only the given keys, so values the app updated itself (like the fuel price) are never overwritten. */
@@ -1063,10 +1063,10 @@
     $("#s-speakSummary").checked = !!S.speakSummary; $("#s-home").value = S.home || ""; $("#s-work").value = S.work || "";
     $("#s-dir").textContent = S.dir || (N ? "" : "(browser: files you open)");
     $("#s-import").classList.toggle("hidden", !N);
-    $("#s-autoPrice").checked = !!S.autoPrice;
+    $("#s-priceMode").value = S.priceMode || "daily";
+    $("#s-priceCityFixed").value = S.priceCityFixed || "";
     $("#s-price-now").classList.toggle("hidden", !N);
-    $("#s-price-sub").textContent = S.priceDate ? `${S.currency}${(+S.price).toFixed(2)} in ${S.priceCity}, ${S.priceDate === todayKey() ? "updated today" : "updated " + S.priceDate}` :
-      "From your location, using that city's daily petrol price";
+    $("#s-price-sub").textContent = priceLine();
     ["carAutoOpen", "carOnDrive", "dnd", "announce", "autoReply"].forEach((k) => { $("#s-" + k).checked = !!S[k]; });
     $("#s-carOrientation").value = S.carOrientation; $("#s-carMaps").value = S.carMaps;
     $("#s-autoReplyText").value = S.autoReplyText || "";
@@ -1097,6 +1097,13 @@
       ${perms[p[0]] ? `<span class="tag good">On</span>` : `<button class="btn primary small-btn" data-perm="${i}">Allow</button>`}</div>`).join("");
     $$("[data-perm]").forEach((b) => { b.onclick = () => P[+b.dataset.perm][3](); });
   }
+  /** "₹102.12 in New Delhi, updated today", plus the last try if it failed after that. */
+  function priceLine() {
+    const ok = S.priceDate ? `${S.currency}${(+S.price).toFixed(2)} in ${S.priceCity}, ${S.priceDate === todayKey() ? "updated today" : "updated " + S.priceDate}` : "";
+    const failed = S.priceStatus && !/^\d/.test(S.priceStatus) && S.priceStatusDate >= (S.priceDate || "") ? S.priceStatus : "";
+    if (ok && failed) return `${ok}. Last try: ${failed}`;
+    return ok || failed || (S.priceCityFixed ? `Petrol price in ${S.priceCityFixed}` : "Petrol price for the city you're in");
+  }
   const todayKey = () => { const d = new Date(), p2 = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
   let priceAsked = false;
   $("#s-price-now").onclick = () => {
@@ -1109,10 +1116,17 @@
   });
   $("#s-bt-allow").onclick = () => N && N.requestPerms("bt");
   ["carOrientation", "carMaps"].forEach((k) => $("#s-" + k).addEventListener("change", (e) => { S[k] = e.target.value; saveSettings(k); if (carOn && N) N.carMode(true); }));
-  ["autoPrice", "carAutoOpen", "carOnDrive", "dnd", "announce", "autoReply"].forEach((k) => $("#s-" + k).addEventListener("change", (e) => {
+  $("#s-priceMode").addEventListener("change", (e) => {
+    S.priceMode = e.target.value; saveSettings("priceMode");
+    if (N && S.priceMode !== "manual" && S.priceDate !== todayKey()) { priceAsked = true; $("#s-price-sub").textContent = "Updating…"; N.fuelPriceNow(); }
+  });
+  $("#s-priceCityFixed").addEventListener("change", (e) => {
+    S.priceCityFixed = e.target.value.trim(); saveSettings("priceCityFixed");
+    if (N) { priceAsked = true; $("#s-price-sub").textContent = "Updating…"; N.fuelPriceNow(); }
+  });
+  ["carAutoOpen", "carOnDrive", "dnd", "announce", "autoReply"].forEach((k) => $("#s-" + k).addEventListener("change", (e) => {
     S[k] = e.target.checked; saveSettings(k);
     if (k === "autoReply") $("#s-ar-row").classList.toggle("hidden", !S.autoReply);
-    if (k === "autoPrice" && S.autoPrice && N) { priceAsked = true; N.fuelPriceNow(); }
   }));
   $("#s-autoReplyText").addEventListener("change", (e) => { S.autoReplyText = e.target.value.trim() || DEFAULTS.autoReplyText; saveSettings("autoReplyText"); });
   [["s-fuel", "fuel"], ["s-price", "price", Number], ["s-currency", "currency"], ["s-mass", "mass", Number]].forEach(([id, key, conv]) => {

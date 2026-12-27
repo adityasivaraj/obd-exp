@@ -99,8 +99,9 @@
       <div class="field"><div><div>Fuel</div><div class="small muted">Sets the litre conversion</div></div>
         <select id="s-fuel"><option value="E20">Petrol E20</option><option value="E10">Petrol E10</option><option value="E0">Petrol, no ethanol</option></select></div>
       <div class="field"><div><div>Fuel price</div><div class="small muted">Per litre</div></div><input type="number" id="s-price" step="0.01" min="0" inputmode="decimal"></div>
-      <div class="field"><div class="grow"><div>Update the price every day</div><div class="small muted" id="s-price-sub"></div><button class="linkbtn" id="s-price-now">Update now</button></div>
-        <label class="switch"><input type="checkbox" id="s-autoPrice"><span></span></label></div>
+      <div class="field"><div class="grow"><div>Update the price</div><div class="small muted" id="s-price-sub"></div><button class="linkbtn" id="s-price-now">Update now</button></div>
+        <select id="s-priceMode"><option value="daily">Every day</option><option value="weekly">Every week</option><option value="drive">Every drive</option><option value="manual">Only when I tap</option></select></div>
+      <div class="field"><div><div>Price for</div><div class="small muted">A city name, or leave empty to use your location</div></div><input type="text" id="s-priceCityFixed" placeholder="My location" autocomplete="off"></div>
       <div class="field"><div>Currency symbol</div><input type="text" id="s-currency" maxlength="4"></div>
       <div class="field"><div><div>Car weight with people</div><div class="small muted">kg, for braking and climbing energy</div></div><input type="number" id="s-mass" step="10" min="600" inputmode="numeric"></div>
       <div class="field"><div><div>Start recording when the adapter is plugged in</div><div class="small muted">Android asks once which app opens it: pick Drive Assist, "Always"</div></div>
@@ -137,7 +138,7 @@
     <div class="card small muted">
       <p style="margin-top:0"><b style="color:var(--text)">How fuel is worked out.</b> From airflow (MAF) and the engine computer's fuel trims: fuel = MAF ÷ 14.7 × (1 + trims). When you lift off, the engine cuts fuel completely, and that is counted as zero. Each stretch is compared with what a smooth driver gets in this kind of car at the same average speed, allowing for stops, climbs and a cold engine.</p>
       <p>Map tiles © OpenStreetMap contributors. The app only ever sends read requests to the car.</p>
-      <p style="margin-bottom:0"><b style="color:var(--text)">Fuel price.</b> Once a day Android's location service (Google) turns your position into a city name, and the app reads that city's petrol price from Business Today. Business Today only sees the city name.</p>
+      <p style="margin-bottom:0"><b style="color:var(--text)">Fuel price.</b> When it's due (see "Update the price"), Android's location service (Google) turns your position into a city name, and the app reads that city's petrol price from Business Today. Business Today only sees the city name. With a city typed in, your location isn't used at all.</p>
     </div>
   </section>
 

@@ -247,7 +247,11 @@ public class MainActivity extends Activity {
     }
 
     private void maybeFuelPrice(boolean force) {
-        if (!force && !FuelPrice.due(this)) return;
+        if (!force && !FuelPrice.due(this, false)) return;
+        if (!FuelPrice.fixedCity(this).isEmpty()) {
+            new Thread(() -> event("price", FuelPrice.refresh(this, Double.NaN, Double.NaN)), "fuel-price").start();
+            return;
+        }
         if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             if (force) event("price", "Location permission is needed to find your city.");
             return;

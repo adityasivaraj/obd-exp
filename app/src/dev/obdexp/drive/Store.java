@@ -52,7 +52,10 @@ final class Store {
             o.put("home", p.getString("home", ""));
             o.put("work", p.getString("work", ""));
             o.put("speakSummary", p.getBoolean("speakSummary", true));
-            o.put("autoPrice", p.getBoolean("autoPrice", true));
+            o.put("priceMode", FuelPrice.mode(p));
+            o.put("priceCityFixed", p.getString("priceCityFixed", ""));
+            o.put("priceStatus", p.getString("priceStatus", ""));
+            o.put("priceStatusDate", p.getString("priceStatusDate", ""));
             o.put("priceCity", p.getString("priceCity", ""));
             o.put("priceDate", p.getString("priceDate", ""));
             o.put("priceHistory", p.getString("priceHistory", "{}"));

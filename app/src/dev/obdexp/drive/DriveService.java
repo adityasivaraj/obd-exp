@@ -271,6 +271,7 @@ public class DriveService extends Service {
             w.write(head.append('\n').toString());
 
             SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", Locale.US);
+            boolean priceTried = false, fixedCity = !FuelPrice.fixedCity(this).isEmpty();
             long t0 = System.currentTimeMillis(), lastReply = t0, lastNote = 0, prevT = 0, engineOffSince = 0;
             boolean engineSeen = false;
             double appRest = 100, lphEma = Double.NaN, kmplEmaD = 0, kmplEmaF = 0;
@@ -324,8 +325,9 @@ public class DriveService extends Service {
                 }
                 Location g = newFix;
                 newFix = null;
-                if (g != null && FuelPrice.due(this)) {
-                    final double la = g.getLatitude(), lo = g.getLongitude();
+                if (!priceTried && (g != null || fixedCity) && FuelPrice.due(this, true)) {
+                    priceTried = true;          // at most one try per drive
+                    final double la = g != null ? g.getLatitude() : Double.NaN, lo = g != null ? g.getLongitude() : Double.NaN;
                     new Thread(() -> FuelPrice.refresh(this, la, lo), "fuel-price").start();
                 }
                 if (g != null) {

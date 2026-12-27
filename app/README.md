@@ -81,12 +81,18 @@ connects to the car stereo over Bluetooth.
   readiness self-tests, battery and on-board test results. Saved as `info-*.txt` and `mode06-*.txt`.
 - **Settings:** fuel blend (E20/E10/E0), fuel price, car weight, auto-start, music on start, keep the
   screen on, car mode options, a list of permissions with Allow buttons, and import of older CSV logs.
-- **Fuel price, updated daily:** once a day (when the app opens or a drive gets its first GPS fix) the
-  phone's position is turned into a city name by Android's geocoder (Google's location service), and the
-  app reads that city's petrol price from Business Today's daily price page
-  (`businesstoday.in/fuel-price/petrol-price-in-<city>-today`). Business Today only sees the city name.
-  Each day's price is kept, so every drive is costed at the price on its own day. "Update now" is in
-  Settings; switch the daily update off to keep a price you typed in.
+- **Fuel price, updated automatically:** the app reads the petrol price from Business Today's daily price
+  page for a city (`businesstoday.in/fuel-price/petrol-price-in-<city>-today`). In Settings:
+  - **Update the price:** every day (default), every week, at the start of every drive, or only when you
+    tap **Update now**. After a failed try it waits half an hour before trying again by itself.
+  - **Price for:** leave it empty to use the city you're in. Android's geocoder (Google's location
+    service) turns your position into a city name, and Business Today only sees that name. Or type a
+    city, and your location isn't used at all.
+  - Settings shows the current price, its city and date, and the last try if it failed (for example a
+    misspelt city).
+
+  Each update is kept, so every drive is costed at the price on its own day. A price you type in stays
+  until the next update; pick "Only when I tap" to keep it.
 
 ## Install / update (from the PC, phone on USB debugging)
 ```powershell
