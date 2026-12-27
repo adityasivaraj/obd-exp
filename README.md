@@ -58,10 +58,11 @@ Background and evidence for each step: [FINDINGS.md](FINDINGS.md).
    pressure.
 6. Run the gearbox scan below, in Park, in chunks (F10).
 
-## Drive Coach app (Android)
+## Drive Assist app (Android)
 A standalone phone app that records each drive (OBD + GPS) and analyses it: the route on a map,
 efficient and inefficient stretches with their causes, tips ranked by fuel saved, live coaching, a
-health check and YouTube Music controls. It doesn't need Termux. Install from this folder with the phone
+health check, and a car mode that stands in for Android Auto (dashboard, Google Maps' next turn, music,
+calls, messages read aloud with voice replies, driving Do Not Disturb). It doesn't need Termux. Install from this folder with the phone
 on USB debugging:
 ```powershell
 powershell -ExecutionPolicy Bypass -File app\build.ps1 -Install

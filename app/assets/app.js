@@ -1,4 +1,4 @@
-/* Drive Coach UI. Talks to the Android side through window.Android (see MainActivity.Bridge).
+/* Drive Assist UI. Talks to the Android side through window.Android (see MainActivity.Bridge).
  * Also works in a desktop browser for looking at logs: open index.html and pick CSV files. */
 (function () {
   "use strict";
@@ -15,15 +15,36 @@
 
   // ------------------------------------------------------------------ settings
   const DEFAULTS = { fuel: "E20", price: 103, currency: "₹", mass: 1350, autoStart: true, musicOnStart: false, keepScreen: true,
-    speakSummary: true, home: "", work: "", dir: "" };
+    speakSummary: true, home: "", work: "", dir: "", autoPrice: true, priceCity: "", priceDate: "", priceHistory: "{}",
+    carBt: "", carBtName: "", carAutoOpen: true, carOnDrive: true, carOrientation: "auto", carMaps: "pip", dnd: true, announce: true,
+    autoReply: false, autoReplyText: "I'm driving right now, I'll reply when I stop." };
+  const NATIVE_ONLY = ["dir", "priceCity", "priceDate", "priceHistory"];   // written by the app itself
   let S = Object.assign({}, DEFAULTS);
   try { S = Object.assign(S, N ? JSON.parse(N.getSettings()) : store.get("settings") || {}); } catch (e) { /* defaults */ }
-  function saveSettings() {
-    const out = Object.assign({}, S); delete out.dir;
-    if (N) N.setSettings(JSON.stringify(out)); else store.set("settings", out);
+  /** Save only the given keys, so values the app updated itself (like the fuel price) are never overwritten. */
+  function saveSettings(...keys) {
+    if (!N) { const out = Object.assign({}, S); NATIVE_ONLY.forEach((k) => delete out[k]); store.set("settings", out); return; }
+    const out = {};
+    keys.forEach((k) => { out[k] = S[k]; });
+    N.setSettings(JSON.stringify(out));
   }
-  const opts = (name) => ({ fuel: S.fuel, price: +S.price || 0, mass: +S.mass || 1350, name });
-  const optKey = () => `${S.fuel}|${S.price}|${S.mass}`;
+  function reloadSettings() {
+    if (!N) return;
+    try { Object.assign(S, JSON.parse(N.getSettings())); } catch (e) { /* keep */ }
+  }
+  /** The price on the day of the drive, from the daily price history; today's price if there is none. */
+  function priceFor(name) {
+    let h = {};
+    try { h = JSON.parse(S.priceHistory || "{}"); } catch (e) { /* none */ }
+    const t = nameTime(name);
+    if (!t) return +S.price || 0;
+    const d = new Date(t), p2 = (n) => String(n).padStart(2, "0");
+    const key = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+    const days = Object.keys(h).filter((x) => x <= key).sort();
+    return days.length ? +h[days[days.length - 1]] : +S.price || 0;
+  }
+  const opts = (name) => ({ fuel: S.fuel, price: priceFor(name), mass: +S.mass || 1350, name });
+  const optKey = (name) => `${S.fuel}|${priceFor(name)}|${S.mass}`;
 
   // ------------------------------------------------------------------ formatting
   const f1 = (x) => (x == null || isNaN(x) ? "–" : (+x).toFixed(1));
@@ -85,12 +106,12 @@
   function renderLive() {
     const el = $("#live");
     const s = st;
-    $("#chip-adapter").innerHTML = `<i class="dot ${s.state === "recording" ? "ok" : s.state === "error" ? "bad" : s.state === "connecting" ? "warn" : ""}"></i><span>${s.state === "recording" ? esc((s.volts || "").replace(/\s+/g, "") || "Adapter") : "Adapter"}</span>`;
+    $("#chip-adapter").innerHTML = `<i class="dot ${s.state === "recording" ? "ok" : s.state === "error" ? "bad" : s.state === "connecting" || s.state === "reconnecting" ? "warn" : ""}"></i><span>${s.state === "recording" ? esc((s.volts || "").replace(/\s+/g, "") || "Adapter") : "Adapter"}</span>`;
     const g = s.gps;
     $("#chip-gps").innerHTML = `<i class="dot ${g ? (g.age < 5 && g.acc < 25 ? "ok" : "warn") : ""}"></i><span>${g ? "±" + f0(g.acc) + " m" : "GPS"}</span>`;
 
-    if (s.state === "recording") {
-      if (lastState !== "recording") {
+    if (isRec(s.state)) {
+      if (!isRec(lastState)) {
         el.innerHTML = `
           <div class="card">
             <div class="row between" style="margin-bottom:10px"><span class="chip"><i class="dot rec"></i><b id="l-time" class="num">0:00</b></span><span class="small muted num" id="l-rate"></span></div>
@@ -121,6 +142,7 @@
         $("#l-stop").onclick = () => { N && N.stopDrive(); $("#l-stop").disabled = true; $("#l-stop").textContent = "Saving…"; };
         initLiveMap();
         if (N && S.keepScreen) N.keepScreenOn(true);
+        if (N && S.carOnDrive && lastState) enterCar();
       }
       const v = s.v || {};
       const m = Math.floor(s.elapsed / 60), sec = Math.floor(s.elapsed % 60);
@@ -139,7 +161,7 @@
         $("#l-inst").innerHTML = `${s.lph != null ? f1(s.lph) : "–"}<small>L/h</small>`;
         $("#l-meter").style.width = "0";
       }
-      const c = coach(s);
+      const c = s.state === "reconnecting" ? ["bad", s.msg] : coach(s);
       $("#l-coach").innerHTML = c ? `<div class="coach ${c[0]}">${c[0] === "good" ? ICON_SVG.good : ICON_SVG.warn}<span>${esc(c[1])}</span></div>` : "";
       $("#l-km").textContent = fKm(s.km || 0);
       $("#l-kmpl").textContent = s.kmpl ? `${f1(s.kmpl)} km/L` : "–";
@@ -154,10 +176,11 @@
       $("#l-idle").textContent = it < 60 ? `${it} s` : `${Math.floor(it / 60)}:${String(it % 60).padStart(2, "0")}`;
       updateLiveMap(s);
     } else {
-      if (lastState === "recording") {
+      if (isRec(lastState)) {
         if (N) N.keepScreenOn(false);
         if (liveMap) { liveMap.remove(); liveMap = null; }
         trackLen = 0;
+        if (carOn) exitCar(true);
         if (s.lastDrive) setTimeout(() => openReport(s.lastDrive, S.speakSummary), 600);
       }
       const busy = s.state === "connecting" || s.state === "stopping" || Date.now() - startClicked < 2500 && s.state !== "error";
@@ -220,12 +243,20 @@
     }
   }
 
+  const isRec = (state) => state === "recording" || state === "reconnecting";
+  const fElapsed = (sec) => {
+    const m = Math.floor(sec / 60), s2 = Math.floor(sec % 60);
+    return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}:${String(s2).padStart(2, "0")}` : `${m}:${String(s2).padStart(2, "0")}`;
+  };
   function poll() {
     if (N) {
       try { st = JSON.parse(N.status()); } catch (e) { /* keep last */ }
       if (st.lastDrive) store.set("lastDrive", st.lastDrive);
     }
     renderLive();
+    carRender();
+    pollCall();
+    pollInbox();
   }
   setInterval(poll, 1000);
 
@@ -239,9 +270,11 @@
     if (np.artId && np.artId !== npArtId) {
       npArtId = np.artId;
       const art = N.nowPlayingArt();
-      const el = $("#np-art");
-      el.style.backgroundImage = art ? `url("${art}")` : "";
-      el.classList.toggle("has-art", !!art);
+      ["#np-art", "#c-art"].forEach((id) => {
+        const el = $(id);
+        el.style.backgroundImage = art ? `url("${art}")` : "";
+        el.classList.toggle("has-art", !!art);
+      });
     }
     renderMedia();
   }
@@ -250,17 +283,21 @@
     const has = !!np.title;
     $("#np-title").textContent = has ? np.title : "YouTube Music";
     $("#np-artist").textContent = has ? [np.artist, np.album].filter(Boolean).join(" · ") : np.access ? "Nothing playing. Tap play to resume, or say \"play …\"" : "Tap play to resume the last song";
-    if (!has && npArtId) { npArtId = ""; $("#np-art").style.backgroundImage = ""; $("#np-art").classList.remove("has-art"); }
-    if (Date.now() > npHold) $("#np-icon").innerHTML = np.playing ? ICON_PAUSE : ICON_PLAY;
+    $("#c-title").textContent = has ? np.title : "YouTube Music";
+    $("#c-artist").textContent = has ? [np.artist, np.album].filter(Boolean).join(" · ") : "Tap play to resume, or say \"play …\"";
+    if (!has && npArtId) { npArtId = ""; ["#np-art", "#c-art"].forEach((id) => { $(id).style.backgroundImage = ""; $(id).classList.remove("has-art"); }); }
+    if (Date.now() > npHold) setPlayIcon(np.playing);
     const dur = np.dur > 0 ? np.dur : 0;
     $("#np-bar").classList.toggle("hidden", !(has && dur));
+    $("#c-bar").classList.toggle("hidden", !(has && dur));
     if (has && dur) {
       const pos = Math.min(dur, (np.pos || 0) + (np.playing ? (Date.now() - npAt) * (np.speed || 1) : 0));
-      $("#np-fill").style.width = (pos / dur * 100) + "%";
+      $("#np-fill").style.width = $("#c-fill").style.width = (pos / dur * 100) + "%";
       $("#np-pos").textContent = mmss(pos);
       $("#np-dur").textContent = mmss(dur);
     }
   }
+  function setPlayIcon(playing) { $("#np-icon").innerHTML = $("#c-icon").innerHTML = playing ? ICON_PAUSE : ICON_PLAY; }
   $("#music-open").onclick = () => (N ? N.openMusic() : window.open("https://music.youtube.com"));
   $("#np-allow").onclick = () => N && N.openNotificationAccess();
   $$("[data-media]").forEach((b) => b.addEventListener("click", () => {
@@ -268,10 +305,11 @@
     const a = b.dataset.media;
     if (a === "toggle") {           // show the new state at once; the session confirms it a moment later
       np.playing = !np.playing; npHold = Date.now() + 1200;
-      $("#np-icon").innerHTML = np.playing ? ICON_PAUSE : ICON_PLAY;
+      setPlayIcon(np.playing);
     }
     N.media(a);
     setTimeout(pollMedia, 350); setTimeout(pollMedia, 1100);
+    if (carOn && N.pipRefresh) setTimeout(() => N.pipRefresh(), 900);
   }));
   $("#np-track").addEventListener("click", (e) => {
     if (!N || !np.dur) return;
@@ -279,14 +317,15 @@
     N.seek(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * np.dur);
     setTimeout(pollMedia, 400);
   });
-  setInterval(() => { if (view === "drive" && !reportOpen && !document.hidden) { pollMedia(); pollNav(); } else renderMedia(); }, 1000);
+  setInterval(() => { if (carOn || (view === "drive" && !reportOpen && !document.hidden)) { pollMedia(); pollNav(); } else renderMedia(); }, 1000);
 
   // ------------------------------------------------------------------ Google Maps
-  let navLive = false;
+  let navLive = false, nav = {};
   function pollNav() {
     if (!N || !N.navInfo) return;
     let n;
     try { n = JSON.parse(N.navInfo()); } catch (e) { return; }
+    nav = n;
     navLive = !!n.active;
     $("#nav-live").classList.toggle("hidden", !navLive);
     $("#nav-idle").classList.toggle("hidden", navLive);
@@ -299,9 +338,11 @@
     chips.push(["Petrol pump", () => N.mapsSearch("petrol pump")], ["Parking", () => N.mapsSearch("parking")],
       ["CNG", () => N.mapsSearch("CNG station")], ["Open Maps", () => N.openMaps()]);
     if (!S.home) chips.splice(chips.length - 1, 0, ["Set home…", () => show("settings")]);
-    const el = $("#nav-chips");
-    el.innerHTML = chips.map((c, i) => `<button type="button" data-i="${i}">${esc(c[0])}</button>`).join("");
-    $$("button", el).forEach((b) => b.addEventListener("click", () => { if (!N && chips[+b.dataset.i][0] !== "Set home…") return toast("Needs the Android app."); chips[+b.dataset.i][1](); }));
+    ["#nav-chips", "#cn-chips"].forEach((sel) => {
+      const el = $(sel), list = sel === "#cn-chips" ? chips.filter((c) => c[0] !== "Open Maps" && c[0] !== "Set home…") : chips;
+      el.innerHTML = list.map((c, i) => `<button type="button" data-i="${i}">${esc(c[0])}</button>`).join("");
+      $$("button", el).forEach((b) => b.addEventListener("click", () => { const c = list[+b.dataset.i]; if (!N && c[0] !== "Set home…") return toast("Needs the Android app."); c[1](); }));
+    });
   }
   $("#nav-form").addEventListener("submit", (e) => {
     e.preventDefault();
@@ -335,7 +376,14 @@
   function handleVoice(raw) {
     const t = raw.trim().replace(/[.!?]+$/, ""), l = t.toLowerCase();
     let m, did;
-    if (/\b(start|begin)\b.*\b(drive|recording|logging|trip)\b/.test(l)) { N.startDrive(); startClicked = Date.now(); did = "Starting the drive"; }
+    if (/^(answer|pick up|accept)( the)?( call| it| phone)?$/.test(l)) { N.answerCall(); did = "Answering"; }
+    else if (/^(decline|reject|hang up|end( the)? call|cut( the)? call|disconnect)$/.test(l)) { N.endCall(); did = "Ending the call"; }
+    else if ((m = t.match(/^(?:call|phone|ring|dial)\s+(.+)$/i))) { callByName(m[1]); did = `Calling ${m[1]}`; }
+    else if (/\b(read|any|check)\b.*\b(message|messages|texts?|whatsapps?|chats?)\b/.test(l)) { readMessages(); did = "Reading messages"; }
+    else if ((m = t.match(/^(?:reply|respond|text back|message back)(?:\s+to\s+(.+?))?(?:\s+(?:saying|that|with)\s+(.+))?$/i))) { replyByVoice(m[1], m[2]); did = "Reply"; }
+    else if (/^(open |start |enter )?car mode$/.test(l)) { enterCar(); did = "Car mode"; }
+    else if (/^(exit|close|leave|stop) car mode$/.test(l)) { exitCar(); did = "Closed car mode"; }
+    else if (/\b(start|begin)\b.*\b(drive|recording|logging|trip)\b/.test(l)) { N.startDrive(); startClicked = Date.now(); did = "Starting the drive"; }
     else if (/\b(stop|end|finish|save)\b.*\b(drive|recording|logging|trip)\b/.test(l)) { N.stopDrive(); did = "Stopping and saving the drive"; }
     else if (/^(pause|stop)( the)?( music| song| playback)?$/.test(l)) { N.media("pause"); did = "Paused"; }
     else if (/^(resume|play|continue|unpause)( the)?( music| song)?$/.test(l)) { N.media("play"); did = "Playing"; }
@@ -350,8 +398,9 @@
       const say = tripSentence(); N.speak(say); did = say;
     } else { N.askGemini(t); did = "Asking Gemini"; }
     $("#voice-sub").innerHTML = `<b style="color:var(--text)">"${esc(t)}"</b> · ${esc(did)}`;
+    if (carOn) toast(`"${t}" · ${did}`);
   }
-  $("#voice-btn").onclick = () => (N ? N.voice() : toast("Voice needs the Android app."));
+  $("#voice-btn").onclick = () => (N ? N.voice("", "") : toast("Voice needs the Android app."));
   $("#gemini-btn").onclick = () => (N ? N.assistant() : window.open("https://gemini.google.com"));
 
   // ------------------------------------------------------------------ trips
@@ -366,7 +415,7 @@
     if (!r.ok) throw new Error("Could not read " + name);
     return r.text();
   }
-  const sumKey = (d) => `sum3:${d.name}:${d.size}:${optKey()}`;
+  const sumKey = (d) => `sum3:${d.name}:${d.size}:${optKey(d.name)}`;
   function summaryFor(name) {
     const d = listDrives().find((x) => x.name === name);
     return d ? store.get(sumKey(d)) : null;
@@ -734,6 +783,279 @@
         <p class="small muted" style="margin-bottom:0">Saved as ${esc((h.files || []).join(" and "))} in the logs folder (contains the VIN: keep it private).</p></div>`;
   }
 
+
+  // ------------------------------------------------------------------ car mode
+  let carOn = false, carPanel = "dash", inPip = false, perms = {};
+  const SVG = (d, w) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w || 2.1}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const P_PHONE = '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>';
+  const P_SPEAK = '<path d="M4 9h4l5-4v14l-5-4H4zM16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/>';
+  const P_REPLY = '<path d="M10 8l-6 5 6 5M4 13h11a5 5 0 0 1 5 5v1"/>';
+  const P_MIC = '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>';
+  function loadPerms() { if (N && N.perms) { try { perms = JSON.parse(N.perms()); } catch (e) { /* keep */ } } return perms; }
+
+  function enterCar() {
+    if (carOn) return;
+    carOn = true;
+    if (reportOpen) closeReport();
+    $("#v-car").classList.remove("hidden");
+    if (N) N.carMode(true);
+    loadPerms(); renderNavChips(); carShow("dash"); carRender(); pollMedia(); pollNav(); pollInbox(true);
+  }
+  function exitCar(quiet) {
+    if (!carOn) return;
+    carOn = false;
+    $("#v-car").classList.add("hidden");
+    $("#incoming").classList.add("hidden");
+    $("#callbar").classList.add("hidden");
+    $("#msg-banner").classList.add("hidden");
+    callShown = "";
+    cancelConfirm();
+    if (N) N.carMode(false);
+    if (!quiet && view === "drive") { lastIdleHtml = ""; renderLive(); }
+  }
+  function carShow(p) {
+    carPanel = p;
+    $$(".car-panel").forEach((el) => el.classList.toggle("hidden", el.id !== "cp-" + p));
+    $$("#dock [data-car]").forEach((b) => b.classList.toggle("on", b.dataset.car === p));
+    if (p === "phone") renderPhone();
+    if (p === "msgs") renderMsgs();
+  }
+  $("#car-enter").onclick = enterCar;
+  $$("#dock [data-car]").forEach((b) => { b.onclick = () => carShow(b.dataset.car); });
+  $$("#dock [data-act]").forEach((b) => {
+    b.onclick = () => {
+      const a = b.dataset.act;
+      if (a === "exit") return exitCar();
+      if (!N) return toast("Needs the Android app.");
+      if (a === "maps") N.openMaps(); else if (a === "music") N.openMusic(); else if (a === "mic") N.voice("", "");
+    };
+  });
+  $("#cd-start").onclick = () => { if (!N) return toast("Recording needs the Android app."); startClicked = Date.now(); N.startDrive(); carRender(); };
+  $("#cn-live").onclick = () => N && N.openMaps();
+  $("#cn-say").onclick = () => (N ? N.voice("nav", "Where to?") : toast("Needs the Android app."));
+
+  function carRender() {
+    if (!carOn && !inPip) return;
+    const s = st, v = s.v || {}, rec = isRec(s.state), spd = v.SPEED || 0;
+    let inst = "", ok = null;
+    if (rec && spd > 3 && s.ikmpl != null) { inst = `${s.ikmpl >= 99 ? "99+" : f1(s.ikmpl)} km/L`; ok = s.ikmpl / A.refKmpl(spd, A.FUELS[S.fuel]); }
+    else if (rec && s.lph != null) inst = `${f1(s.lph)} L/h`;
+    if (inPip) {
+      $("#pp-speed").textContent = rec ? f0(spd) : "–";
+      $("#pp-kmpl").textContent = inst;
+      $("#pp-kmpl").style.color = ok == null ? "" : ok >= 0.95 ? "var(--good)" : ok >= 0.7 ? "var(--fair)" : "var(--poor)";
+      $("#pp-nav").textContent = navLive ? [nav.title, nav.text].filter(Boolean).join(" · ") :
+        rec ? `${fKm(s.km || 0)}${s.kmpl ? " · " + f1(s.kmpl) + " km/L average" : ""}` : "Not recording";
+      $("#pp-song").textContent = np.title ? `♪ ${np.title}${np.artist ? " · " + np.artist : ""}` : "";
+      return;
+    }
+    $("#cd-rec").classList.toggle("hidden", !rec);
+    $("#cd-idle").classList.toggle("hidden", rec);
+    if (rec) {
+      $("#cd-time").textContent = fElapsed(s.elapsed || 0);
+      $("#cd-km").textContent = fKm(s.km || 0);
+      $("#cd-speed").textContent = f0(spd);
+      if (spd > 3 && s.ikmpl != null) {
+        $("#cd-ilabel").textContent = "Right now";
+        $("#cd-inst").innerHTML = `${s.ikmpl >= 99 ? "99+" : f1(s.ikmpl)}<small>km/L</small>`;
+        $("#cd-meter").style.width = Math.min(100, ok * 70) + "%";
+        $("#cd-meter").style.background = ok >= 0.95 ? "var(--good)" : ok >= 0.7 ? "var(--fair)" : "var(--poor)";
+      } else {
+        $("#cd-ilabel").textContent = "Standing";
+        $("#cd-inst").innerHTML = `${s.lph != null ? f1(s.lph) : "–"}<small>L/h</small>`;
+        $("#cd-meter").style.width = "0";
+      }
+      const c = s.state === "reconnecting" ? ["bad", s.msg] : coach(s);
+      const ce = $("#cd-coach");
+      ce.className = c ? "coach " + c[0] : "coach hidden";
+      if (c && ce.dataset.t !== c[1]) { ce.dataset.t = c[1]; ce.innerHTML = `${c[0] === "good" ? ICON_SVG.good : ICON_SVG.warn}<span>${esc(c[1])}</span>`; }
+      $("#cd-avg").textContent = s.kmpl ? `${f1(s.kmpl)} km/L` : "–";
+      $("#cd-fuel").textContent = fMl((s.fuelL || 0) * 1000);
+      $("#cd-cost").textContent = fMoney((s.fuelL || 0) * S.price) || "–";
+    } else {
+      const busy = s.state === "connecting" || s.state === "stopping" || (Date.now() - startClicked < 2500 && s.state !== "error");
+      $("#cd-start").classList.toggle("hidden", busy);
+      $("#cd-spin").classList.toggle("hidden", !busy);
+      $("#cd-msg").textContent = busy ? s.msg || "Starting…" :
+        s.msg || (N && N.carConnected && N.carConnected() ? "Car connected. Plug in the vLinker, or tap Start." : "Plug in the vLinker, or tap Start.");
+    }
+    $("#cn-live").classList.toggle("hidden", !navLive);
+    $("#cn-idle").classList.toggle("hidden", navLive);
+    if (navLive) { $("#cn-title").textContent = nav.title || ""; $("#cn-text").textContent = nav.text || ""; $("#cn-sub").textContent = nav.sub || ""; }
+  }
+
+  // ---- calls
+  let call = { state: "none" }, callShown = "";
+  function pollCall() {
+    if (!N || !N.call) return;
+    try { call = JSON.parse(N.call()); } catch (e) { return; }
+    const key = `${call.state}|${call.name}|${carOn}`;
+    if (key !== callShown) {
+      callShown = key;
+      const ring = carOn && call.state === "ringing", act = carOn && call.state === "active";
+      $("#incoming").classList.toggle("hidden", !ring);
+      $("#callbar").classList.toggle("hidden", !act);
+      $("#in-name").textContent = call.name || "Unknown caller";
+      $("#cb-name").textContent = call.name || "Call";
+    }
+    if (call.state === "active" && call.since) $("#cb-time").textContent = fElapsed((Date.now() - call.since) / 1000);
+  }
+  $("#in-answer").onclick = () => { if (N) N.answerCall(); setTimeout(pollCall, 600); };
+  $("#in-decline").onclick = () => { if (N) N.endCall(); setTimeout(pollCall, 600); };
+  $("#cb-end").onclick = () => { if (N) N.endCall(); setTimeout(pollCall, 600); };
+
+  function callByName(name) {
+    if (!loadPerms().phone) { N.speak("Allow phone access first."); if (!carOn) enterCar(); carShow("phone"); return; }
+    const num = name.replace(/[\s-]/g, "");
+    if (/^\+?\d{5,15}$/.test(num)) { confirmAction("Calling", name, "Call now", 3, () => N.dial(num)); return; }
+    let c = null;
+    try { c = JSON.parse(N.findContact(name) || "null"); } catch (e) { /* none */ }
+    if (!c) { N.speak(`I couldn't find ${name} in your contacts.`); toast(`No contact matches "${name}"`); return; }
+    N.speak(`Calling ${c.name}`);
+    confirmAction(`Calling ${c.name}`, c.number, "Call now", 3, () => N.dial(c.number));
+  }
+  const initials = (n) => (n || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
+  const CALL_TYPE = { 1: "Incoming", 2: "Outgoing", 3: "Missed", 5: "Declined", 6: "Blocked" };
+  function renderPhone() {
+    const el = $("#cp-phone");
+    if (!N) { el.innerHTML = `<div class="tile">Calls need the Android app.</div>`; return; }
+    if (!loadPerms().phone) {
+      el.innerHTML = `<div class="tile"><h2>Calls</h2><p class="muted" style="margin-top:0">Allow Drive Assist to see your contacts and recent calls, and to place and answer calls.</p><button class="btn primary" id="ph-allow">Allow</button></div>`;
+      $("#ph-allow").onclick = () => N.requestPerms("phone");
+      return;
+    }
+    let fav = [], rec = [];
+    try { fav = JSON.parse(N.favourites()); rec = JSON.parse(N.recents()); } catch (e) { /* empty */ }
+    el.innerHTML = `
+      <div class="tile"><div class="row between" style="margin-bottom:10px"><h2 style="margin:0">Favourites</h2><button class="btn small-btn car-btn" id="ph-say">${SVG(P_MIC, 2.3)}Say a name</button></div>
+        ${fav.length ? `<div class="favs">${fav.map((f) => `<button class="fav" data-num="${esc(f.number)}">${/^data:image\//.test(f.photo || "") ? `<img src="${f.photo}" alt="">` : `<span>${esc(initials(f.name))}</span>`}<b>${esc(f.name)}</b></button>`).join("")}</div>`
+          : `<p class="small muted" style="margin:0">Star contacts in the Contacts app and they appear here.</p>`}</div>
+      <div class="tile"><h2>Recent</h2>${rec.length ? rec.map((r) => `<button class="list-row" data-num="${esc(r.number)}"><span class="ic ${r.type === 3 ? "missed" : ""}">${SVG(P_PHONE)}</span>
+          <span class="grow"><b>${esc(r.name || r.number)}</b><span class="small muted">${CALL_TYPE[r.type] || "Call"} · ${esc(fDay(r.date))}, ${esc(fClock(r.date))}</span></span></button>`).join("")
+          : `<p class="small muted" style="margin:0">No recent calls.</p>`}</div>`;
+    $$("[data-num]", el).forEach((b) => { b.onclick = () => N.dial(b.dataset.num); });
+    $("#ph-say").onclick = () => N.voice("call", "Who do you want to call?");
+  }
+
+  // ---- messages
+  let inbox = [], inboxVer = -1, inboxPrimed = false, bannerMsg = null, bannerTimer = null, replyTo = null;
+  const seenMsg = new Set();
+  const who = (m) => (m.group && m.convo && m.convo !== m.sender ? `${m.sender} · ${m.convo}` : m.sender || m.convo || "Someone");
+  function pollInbox(force) {
+    if (!N || !N.inboxVersion) return;
+    const ver = N.inboxVersion();
+    if (ver === inboxVer && !force) return;
+    inboxVer = ver;
+    try { inbox = JSON.parse(N.inbox()); } catch (e) { return; }
+    const fresh = inbox.filter((m) => m.unread && !seenMsg.has(m.id));
+    inbox.forEach((m) => seenMsg.add(m.id));
+    if (inboxPrimed && carOn && fresh.length) newMessage(fresh[0]);
+    inboxPrimed = true;
+    const n = inbox.filter((m) => m.unread).length;
+    $("#msg-badge").textContent = n > 9 ? "9+" : String(n);
+    $("#msg-badge").classList.toggle("hidden", !n);
+    if (carOn && carPanel === "msgs") renderMsgs();
+  }
+  const speakMsg = (m) => `${who(m)} on ${m.app} says: ${m.text.length > 240 ? m.text.slice(0, 240) + "…" : m.text}`;
+  function newMessage(m) {
+    bannerMsg = m;
+    $("#mb-who").textContent = who(m);
+    $("#mb-app").textContent = m.app;
+    $("#mb-text").textContent = m.text;
+    $("#mb-reply").classList.toggle("hidden", !m.canReply);
+    $("#msg-banner").classList.remove("hidden");
+    clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(() => $("#msg-banner").classList.add("hidden"), 15000);
+    if (S.announce && call.state === "none") N.speak(speakMsg(m));
+  }
+  $("#mb-read").onclick = () => { if (bannerMsg && N) { N.speak(speakMsg(bannerMsg)); N.markRead(bannerMsg.id); } };
+  $("#mb-reply").onclick = () => { $("#msg-banner").classList.add("hidden"); if (bannerMsg) startReply(bannerMsg); };
+  $("#mb-close").onclick = () => $("#msg-banner").classList.add("hidden");
+
+  function readMessages() {
+    const un = inbox.filter((m) => m.unread).slice(0, 5);
+    if (!un.length) { N.speak("No new messages."); return; }
+    N.speak(`${un.length} new message${un.length > 1 ? "s" : ""}. ` + un.map(speakMsg).join(". ") + ". To answer, say reply to, and the name.");
+    un.forEach((m) => N.markRead(m.id));
+    setTimeout(() => pollInbox(true), 500);
+  }
+  function findChat(name) {
+    const can = inbox.filter((m) => m.canReply);
+    if (!name) return can[0] || null;
+    const l = name.toLowerCase();
+    return can.find((m) => (m.sender || "").toLowerCase() === l || (m.convo || "").toLowerCase() === l) ||
+      can.find((m) => (m.sender || "").toLowerCase().includes(l) || (m.convo || "").toLowerCase().includes(l)) || null;
+  }
+  function replyByVoice(name, text) {
+    const m = findChat(name);
+    if (!m) { N.speak(name ? `There's no recent chat with ${name} to reply to.` : "There's no message to reply to."); return; }
+    if (text) confirmSend(m, text); else startReply(m);
+  }
+  function startReply(m) {
+    if (!N) return;
+    if (!m.canReply) { toast("This app doesn't allow replies from notifications."); return; }
+    replyTo = m;
+    N.voice("reply", `Reply to ${who(m)}`);
+  }
+  function confirmSend(m, text) {
+    confirmAction(`Reply to ${who(m)}`, `"${text}"`, "Send", 5, () => {
+      const ok = N.reply(m.id, text);
+      toast(ok ? "Sent" : "Couldn't send. Open the chat to reply.");
+      N.speak(ok ? "Sent." : "Sorry, that didn't send.");
+      setTimeout(() => pollInbox(true), 600);
+    });
+  }
+  function renderMsgs() {
+    const el = $("#cp-msgs");
+    if (N && !loadPerms().notif) {
+      el.innerHTML = `<div class="tile"><h2>Messages</h2><p class="muted" style="margin-top:0">Turn on notification access so Drive Assist can show WhatsApp, SMS and other chat messages, read them aloud and send replies.</p><button class="btn primary" id="ms-allow">Allow</button></div>`;
+      $("#ms-allow").onclick = () => N.openNotificationAccess();
+      return;
+    }
+    if (!inbox.length) { el.innerHTML = `<div class="tile"><h2>Messages</h2><p class="muted" style="margin:0">No messages yet. New WhatsApp, SMS and other chat messages show up here as they arrive.</p></div>`; return; }
+    el.innerHTML = `<div class="tile"><div class="row between" style="margin-bottom:6px"><h2 style="margin:0">Messages</h2><button class="btn small-btn car-btn" id="ms-read">${SVG(P_SPEAK)}Read new</button></div>
+      ${inbox.map((m) => `<div class="msg ${m.unread ? "unread" : ""}"><div class="grow" style="min-width:0"><div class="row between"><b>${esc(who(m))}</b><span class="small muted" style="white-space:nowrap">${esc(m.app)} · ${esc(fClock(m.when))}</span></div>
+        <div class="small msg-text">${esc(m.text)}</div></div>
+        <div class="msg-acts"><button class="iconbtn" data-say="${esc(m.id)}" aria-label="Read aloud">${SVG(P_SPEAK)}</button>${m.canReply ? `<button class="iconbtn" data-reply="${esc(m.id)}" aria-label="Reply">${SVG(P_REPLY)}</button>` : ""}</div></div>`).join("")}</div>`;
+    const byId = (id) => inbox.find((m) => m.id === id);
+    $("#ms-read").onclick = readMessages;
+    $$("[data-say]", el).forEach((b) => { b.onclick = () => { const m = byId(b.dataset.say); if (m) { N.speak(speakMsg(m)); N.markRead(m.id); setTimeout(() => pollInbox(true), 500); } }; });
+    $$("[data-reply]", el).forEach((b) => { b.onclick = () => { const m = byId(b.dataset.reply); if (m) startReply(m); }; });
+  }
+
+  // ---- "Send · 5" confirmation for things said by voice, so a misheard message can be stopped
+  let confirmTimer = null, confirmGo = null;
+  function confirmAction(title, body, goLabel, secs, go) {
+    cancelConfirm();
+    $("#cf-title").textContent = title;
+    $("#cf-body").textContent = body;
+    $("#confirm").classList.remove("hidden");
+    let left = secs;
+    const label = () => { $("#cf-go").textContent = `${goLabel} · ${left}`; };
+    label();
+    confirmGo = () => { cancelConfirm(); go(); };
+    confirmTimer = setInterval(() => { left -= 1; if (left <= 0) confirmGo(); else label(); }, 1000);
+  }
+  function cancelConfirm() {
+    clearInterval(confirmTimer);
+    confirmTimer = null; confirmGo = null;
+    $("#confirm").classList.add("hidden");
+  }
+  $("#cf-go").onclick = () => confirmGo && confirmGo();
+  $("#cf-cancel").onclick = cancelConfirm;
+
+  function onVoice(payload) {
+    let o;
+    try { o = JSON.parse(payload); } catch (e) { o = { tag: "", text: payload }; }
+    if (typeof o !== "object" || o == null) o = { tag: "", text: String(payload) };
+    const text = String(o.text || "").trim();
+    if (!text) return;
+    if (o.tag === "reply" && replyTo) confirmSend(replyTo, text);
+    else if (o.tag === "call") callByName(text.replace(/^(call|phone|ring|dial)\s+/i, ""));
+    else if (o.tag === "nav") { const d = resolvePlace(text.replace(/^(navigate|take me|go|drive)( to)?\s+/i, "")); N.navigate(d); toast(`Navigating to ${d}`); }
+    else handleVoice(text);
+  }
+
   // ------------------------------------------------------------------ settings
   function renderSettings() {
     $("#s-fuel").value = S.fuel; $("#s-price").value = S.price; $("#s-currency").value = S.currency; $("#s-mass").value = S.mass;
@@ -741,27 +1063,99 @@
     $("#s-speakSummary").checked = !!S.speakSummary; $("#s-home").value = S.home || ""; $("#s-work").value = S.work || "";
     $("#s-dir").textContent = S.dir || (N ? "" : "(browser: files you open)");
     $("#s-import").classList.toggle("hidden", !N);
+    $("#s-autoPrice").checked = !!S.autoPrice;
+    $("#s-price-now").classList.toggle("hidden", !N);
+    $("#s-price-sub").textContent = S.priceDate ? `${S.currency}${(+S.price).toFixed(2)} in ${S.priceCity}, ${S.priceDate === todayKey() ? "updated today" : "updated " + S.priceDate}` :
+      "From your location, using that city's daily petrol price";
+    ["carAutoOpen", "carOnDrive", "dnd", "announce", "autoReply"].forEach((k) => { $("#s-" + k).checked = !!S[k]; });
+    $("#s-carOrientation").value = S.carOrientation; $("#s-carMaps").value = S.carMaps;
+    $("#s-autoReplyText").value = S.autoReplyText || "";
+    $("#s-ar-row").classList.toggle("hidden", !S.autoReply);
+    loadPerms();
+    let bt = null;
+    try { const raw = N ? N.btDevices() : null; bt = raw ? JSON.parse(raw) : null; } catch (e) { /* none */ }
+    const sel = $("#s-carBt");
+    sel.classList.toggle("hidden", !bt);
+    $("#s-bt-allow").classList.toggle("hidden", !!bt || !N);
+    if (bt) {
+      if (S.carBt && !bt.some((d) => d.address === S.carBt)) bt.push({ name: S.carBtName || S.carBt, address: S.carBt });
+      sel.innerHTML = `<option value="">None</option>` + bt.map((d) => `<option value="${esc(d.address)}">${esc(d.name)}</option>`).join("");
+      sel.value = S.carBt || "";
+    }
+    $("#s-bt-sub").textContent = S.carBt ? `Car mode opens when the phone connects to ${S.carBtName || "it"}` :
+      bt ? "Pick your car stereo from the paired Bluetooth devices" : "Allow Bluetooth to pick your car stereo";
+    $("#s-ov-sub").textContent = perms.overlay || !N ? "" : "Needs \"Display over other apps\" below; without it you get a notification to tap";
+    const P = [
+      ["notif", "Notification access", "Song details, Google Maps' next turn, messages and calls", () => N.openNotificationAccess()],
+      ["phone", "Phone and contacts", "Favourites, recent calls, \"call …\" and answering calls", () => N.requestPerms("phone")],
+      ["bt", "Nearby devices (Bluetooth)", "Noticing when the car stereo connects", () => N.requestPerms("bt")],
+      ["dnd", "Do Not Disturb access", "Silencing other notifications in car mode", () => N.requestPerms("dnd")],
+      ["overlay", "Display over other apps", "Opening car mode by itself when the car connects", () => N.requestPerms("overlay")],
+      ["location", "Location", "The route map, and the fuel price for your city", () => N.requestPerms("location")],
+    ];
+    $("#s-perms").innerHTML = !N ? `<p class="small muted" style="margin:0">Only in the Android app.</p>` : P.map((p, i) => `<div class="perm"><div class="grow"><div>${p[1]}</div><div class="small muted">${p[2]}</div></div>
+      ${perms[p[0]] ? `<span class="tag good">On</span>` : `<button class="btn primary small-btn" data-perm="${i}">Allow</button>`}</div>`).join("");
+    $$("[data-perm]").forEach((b) => { b.onclick = () => P[+b.dataset.perm][3](); });
   }
-  [["s-fuel", "fuel"], ["s-price", "price", Number], ["s-currency", "currency"], ["s-mass", "mass", Number]].forEach(([id, key, conv]) => {
-    $("#" + id).addEventListener("change", (e) => { S[key] = conv ? conv(e.target.value) || DEFAULTS[key] : e.target.value || DEFAULTS[key]; saveSettings(); });
+  const todayKey = () => { const d = new Date(), p2 = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
+  let priceAsked = false;
+  $("#s-price-now").onclick = () => {
+    if (!N) return toast("Needs the Android app.");
+    priceAsked = true; $("#s-price-sub").textContent = "Updating…"; N.fuelPriceNow();
+  };
+  $("#s-carBt").addEventListener("change", (e) => {
+    S.carBt = e.target.value; S.carBtName = S.carBt ? e.target.selectedOptions[0].textContent : "";
+    saveSettings("carBt", "carBtName"); renderSettings();
   });
-  ["home", "work"].forEach((k) => $("#s-" + k).addEventListener("change", (e) => { S[k] = e.target.value.trim(); saveSettings(); renderNavChips(); }));
-  ["autoStart", "musicOnStart", "keepScreen", "speakSummary"].forEach((k) => $("#s-" + k).addEventListener("change", (e) => { S[k] = e.target.checked; saveSettings(); }));
+  $("#s-bt-allow").onclick = () => N && N.requestPerms("bt");
+  ["carOrientation", "carMaps"].forEach((k) => $("#s-" + k).addEventListener("change", (e) => { S[k] = e.target.value; saveSettings(k); if (carOn && N) N.carMode(true); }));
+  ["autoPrice", "carAutoOpen", "carOnDrive", "dnd", "announce", "autoReply"].forEach((k) => $("#s-" + k).addEventListener("change", (e) => {
+    S[k] = e.target.checked; saveSettings(k);
+    if (k === "autoReply") $("#s-ar-row").classList.toggle("hidden", !S.autoReply);
+    if (k === "autoPrice" && S.autoPrice && N) { priceAsked = true; N.fuelPriceNow(); }
+  }));
+  $("#s-autoReplyText").addEventListener("change", (e) => { S.autoReplyText = e.target.value.trim() || DEFAULTS.autoReplyText; saveSettings("autoReplyText"); });
+  [["s-fuel", "fuel"], ["s-price", "price", Number], ["s-currency", "currency"], ["s-mass", "mass", Number]].forEach(([id, key, conv]) => {
+    $("#" + id).addEventListener("change", (e) => { S[key] = conv ? conv(e.target.value) || DEFAULTS[key] : e.target.value || DEFAULTS[key]; saveSettings(key); });
+  });
+  ["home", "work"].forEach((k) => $("#s-" + k).addEventListener("change", (e) => { S[k] = e.target.value.trim(); saveSettings(k); renderNavChips(); }));
+  ["autoStart", "musicOnStart", "keepScreen", "speakSummary"].forEach((k) => $("#s-" + k).addEventListener("change", (e) => { S[k] = e.target.checked; saveSettings(k); }));
 
   // ------------------------------------------------------------------ called from Android
   window.app = {
     back() {
+      if (!$("#confirm").classList.contains("hidden")) { cancelConfirm(); return true; }
+      if (carOn) { if (carPanel !== "dash") { carShow("dash"); return true; } return false; }
       if (reportOpen) { closeReport(); return true; }
       if (view !== "drive") { show("drive"); return true; }
       return false;
     },
     openReport(name) { show("trips"); openReport(name); },
-    onResume() { poll(); pollMedia(); pollNav(); if (view === "trips" && !reportOpen) renderTrips(); },
+    onResume() {
+      reloadSettings(); loadPerms(); poll(); pollMedia(); pollNav(); pollInbox(true);
+      if (view === "trips" && !reportOpen) renderTrips();
+      if (view === "settings") renderSettings();
+      if (carOn && carPanel !== "dash") carShow(carPanel);
+    },
+    enterCar() { enterCar(); },
+    onPip(on) {
+      inPip = on;
+      document.body.classList.toggle("pip", on);
+      if (on) carRender();
+    },
     onNative(name, payload) {
       if (name === "startFailed") { startClicked = 0; toast(payload); st.msg = payload; lastIdleHtml = ""; renderLive(); }
       else if (name === "started") { startClicked = Date.now(); }
       else if (name === "toast") toast(payload);
-      else if (name === "voice") handleVoice(payload);
+      else if (name === "voice") onVoice(payload);
+      else if (name === "car") { if (payload === "true") { if (S.carAutoOpen) enterCar(); } else if (carOn && !isRec(st.state)) exitCar(); }
+      else if (name === "perms") { loadPerms(); if (view === "settings") renderSettings(); if (carOn) carShow(carPanel); }
+      else if (name === "price") {
+        reloadSettings();
+        if (priceAsked) toast(/^\d/.test(payload) ? `Fuel price: ${S.currency}${payload}` : payload);
+        priceAsked = false;
+        if (view === "settings") renderSettings();
+      }
       else if (name === "imported") { toast(`Imported ${payload} file${payload === "1" ? "" : "s"}`); if (view === "trips") renderTrips(); }
       else if (name === "health") { try { renderHealth(JSON.parse(payload)); } catch (e) { renderHealth({ ok: false, error: String(e) }); } }
     },

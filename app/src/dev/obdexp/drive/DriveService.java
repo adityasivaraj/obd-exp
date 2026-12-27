@@ -65,7 +65,7 @@ public class DriveService extends Service {
 
     static boolean busy() {
         synchronized (LOCK) {
-            return state.equals("connecting") || state.equals("recording") || state.equals("stopping");
+            return state.equals("connecting") || state.equals("recording") || state.equals("stopping") || state.equals("reconnecting");
         }
     }
 
@@ -146,7 +146,9 @@ public class DriveService extends Service {
     private final BroadcastReceiver detach = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
-            stopFlag = true;
+            synchronized (LOCK) {      // the read loop notices and waits for the adapter to come back
+                if (state.equals("recording")) msg = "Adapter disconnected";
+            }
         }
     };
 
@@ -281,7 +283,21 @@ public class DriveService extends Service {
             while (!stopFlag) {
                 List<Integer> cycle = new ArrayList<>();
                 for (int id : pids) if (!Obd.SLOW.contains(id) || n % 10 == 0) cycle.add(id);
-                Map<Integer, int[]> raw = Obd.poll(elm, cycle, batch);
+                Map<Integer, int[]> raw;
+                try {
+                    raw = Obd.poll(elm, cycle, batch);
+                } catch (IOException e) {
+                    // unplugged, or a USB splitter re-connected when a charger was plugged in: wait for it
+                    elm.close();
+                    elm = waitForAdapter(usb);
+                    if (elm == null) {
+                        end = "Adapter disconnected. Drive saved.";
+                        break;
+                    }
+                    lastReply = System.currentTimeMillis();
+                    prevT = 0;
+                    continue;
+                }
                 long now = System.currentTimeMillis();
                 if (raw.isEmpty()) {
                     if (now - lastReply > 12000) {
@@ -308,6 +324,10 @@ public class DriveService extends Service {
                 }
                 Location g = newFix;
                 newFix = null;
+                if (g != null && FuelPrice.due(this)) {
+                    final double la = g.getLatitude(), lo = g.getLongitude();
+                    new Thread(() -> FuelPrice.refresh(this, la, lo), "fuel-price").start();
+                }
                 if (g != null) {
                     row.append(String.format(Locale.US, ",%.6f,%.6f,%s,%s,%s", g.getLatitude(), g.getLongitude(),
                             g.hasAltitude() ? num(g.getAltitude()) : "", g.hasSpeed() ? num(g.getSpeed() * 3.6) : "", num(g.getAccuracy())));
@@ -399,6 +419,25 @@ public class DriveService extends Service {
             worker = null;
             stopSelf();
         }
+    }
+
+    private Elm waitForAdapter(UsbManager usb) {
+        setState("reconnecting", "Adapter disconnected. Waiting up to a minute for it to come back…");
+        long until = System.currentTimeMillis() + 60000;
+        Elm.sleep(1500);
+        while (!stopFlag && System.currentTimeMillis() < until) {
+            for (UsbDevice d : usb.getDeviceList().values()) {
+                if (!usb.hasPermission(d)) continue;
+                try {
+                    Elm e = Elm.connect(usb, d);
+                    setState("recording", "Recording (reconnected)");
+                    return e;
+                } catch (Exception ignored) {
+                }
+            }
+            Elm.sleep(1000);
+        }
+        return null;
     }
 
     private static double val(int id, double dflt) {

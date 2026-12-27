@@ -1,9 +1,9 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Drive Coach</title>
+  <title>Drive Assist</title>
   <link rel="stylesheet" href="vendor/leaflet.css">
   <link rel="stylesheet" href="app.css">
 </head>
@@ -14,6 +14,7 @@
       <h1>Drive</h1>
       <span class="chip" id="chip-adapter"><i class="dot"></i><span>Adapter</span></span>
       <span class="chip" id="chip-gps"><i class="dot"></i><span>GPS</span></span>
+      <button class="btn small-btn car-btn" id="car-enter" aria-label="Car mode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M5 15l1.6-4.6A2 2 0 0 1 8.5 9h7a2 2 0 0 1 1.9 1.4L19 15M4 15h16v4H4zM7 19v2M17 19v2"/></svg>Car mode</button>
     </header>
     <div id="live"></div>
     <div class="card" id="music-card">
@@ -97,10 +98,12 @@
     <div class="card" id="settings-form">
       <div class="field"><div><div>Fuel</div><div class="small muted">Sets the litre conversion</div></div>
         <select id="s-fuel"><option value="E20">Petrol E20</option><option value="E10">Petrol E10</option><option value="E0">Petrol, no ethanol</option></select></div>
-      <div class="field"><div><div>Fuel price</div><div class="small muted">Per litre</div></div><input type="number" id="s-price" step="0.1" min="0" inputmode="decimal"></div>
+      <div class="field"><div><div>Fuel price</div><div class="small muted">Per litre</div></div><input type="number" id="s-price" step="0.01" min="0" inputmode="decimal"></div>
+      <div class="field"><div class="grow"><div>Update the price every day</div><div class="small muted" id="s-price-sub"></div><button class="linkbtn" id="s-price-now">Update now</button></div>
+        <label class="switch"><input type="checkbox" id="s-autoPrice"><span></span></label></div>
       <div class="field"><div>Currency symbol</div><input type="text" id="s-currency" maxlength="4"></div>
       <div class="field"><div><div>Car weight with people</div><div class="small muted">kg, for braking and climbing energy</div></div><input type="number" id="s-mass" step="10" min="600" inputmode="numeric"></div>
-      <div class="field"><div><div>Start recording when the adapter is plugged in</div><div class="small muted">Android asks once which app opens it: pick Drive Coach, "Always"</div></div>
+      <div class="field"><div><div>Start recording when the adapter is plugged in</div><div class="small muted">Android asks once which app opens it: pick Drive Assist, "Always"</div></div>
         <label class="switch"><input type="checkbox" id="s-autoStart"><span></span></label></div>
       <div class="field"><div><div>Open YouTube Music when a drive starts</div></div><label class="switch"><input type="checkbox" id="s-musicOnStart"><span></span></label></div>
       <div class="field"><div><div>Keep the screen on while recording</div></div><label class="switch"><input type="checkbox" id="s-keepScreen"><span></span></label></div>
@@ -109,15 +112,129 @@
       <div class="field"><div><div>Work</div><div class="small muted">For "navigate to work"</div></div><input type="text" id="s-work" placeholder="Address or place"></div>
     </div>
     <div class="card">
+      <h2>Car mode</h2>
+      <div class="field"><div class="grow"><div>Car stereo</div><div class="small muted" id="s-bt-sub">Car mode opens when the phone connects to it over Bluetooth</div></div>
+        <select id="s-carBt"></select><button class="btn primary small-btn hidden" id="s-bt-allow">Allow</button></div>
+      <div class="field"><div><div>Open car mode when the car connects</div><div class="small muted" id="s-ov-sub"></div></div><label class="switch"><input type="checkbox" id="s-carAutoOpen"><span></span></label></div>
+      <div class="field"><div><div>Open car mode when a drive starts</div></div><label class="switch"><input type="checkbox" id="s-carOnDrive"><span></span></label></div>
+      <div class="field"><div>Screen</div><select id="s-carOrientation"><option value="auto">Follow the phone</option><option value="landscape">Landscape</option><option value="portrait">Portrait</option></select></div>
+      <div class="field"><div><div>Maps and music from car mode</div><div class="small muted">How the dashboard stays in view</div></div>
+        <select id="s-carMaps"><option value="pip">Floating window</option><option value="split">Split screen</option></select></div>
+      <div class="field"><div><div>Do Not Disturb in car mode</div><div class="small muted">Starred contacts, repeat callers and alarms still get through</div></div><label class="switch"><input type="checkbox" id="s-dnd"><span></span></label></div>
+      <div class="field"><div><div>Read new messages aloud</div></div><label class="switch"><input type="checkbox" id="s-announce"><span></span></label></div>
+      <div class="field"><div><div>Auto-reply in car mode</div><div class="small muted">Once per chat, never to groups</div></div><label class="switch"><input type="checkbox" id="s-autoReply"><span></span></label></div>
+      <div class="field" id="s-ar-row"><input type="text" id="s-autoReplyText" class="text-in grow" maxlength="160"></div>
+    </div>
+    <div class="card">
+      <h2>Permissions</h2>
+      <div id="s-perms"></div>
+    </div>
+    <div class="card">
       <h2>Logs</h2>
       <p class="small muted" style="margin-top:0">Drives are saved as CSV files (same columns as obd_logger.py, plus GPS) in:<br><span id="s-dir" class="num"></span></p>
       <button class="btn block" id="s-import">Import CSV logs (e.g. from Termux)</button>
     </div>
     <div class="card small muted">
       <p style="margin-top:0"><b style="color:var(--text)">How fuel is worked out.</b> From airflow (MAF) and the engine computer's fuel trims: fuel = MAF ÷ 14.7 × (1 + trims). When you lift off, the engine cuts fuel completely, and that is counted as zero. Each stretch is compared with what a smooth driver gets in this kind of car at the same average speed, allowing for stops, climbs and a cold engine.</p>
-      <p style="margin-bottom:0">Map tiles © OpenStreetMap contributors © CARTO. The app only ever sends read requests to the car.</p>
+      <p>Map tiles © OpenStreetMap contributors. The app only ever sends read requests to the car.</p>
+      <p style="margin-bottom:0"><b style="color:var(--text)">Fuel price.</b> Once a day Android's location service (Google) turns your position into a city name, and the app reads that city's petrol price from Business Today. Business Today only sees the city name.</p>
     </div>
   </section>
+
+
+  <!-- Car mode: full-screen dashboard (landscape or portrait) -->
+  <section class="car hidden" id="v-car">
+    <nav class="dock" id="dock">
+      <button data-car="dash" class="on" aria-label="Dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 17a8 8 0 1 1 15 0"/><path d="M12 13l4-4"/></svg></button>
+      <button data-car="phone" aria-label="Phone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg></button>
+      <button data-car="msgs" aria-label="Messages"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.5 7.2L4 20l1-4.5A8 8 0 1 1 21 12z"/></svg><b class="badge hidden" id="msg-badge"></b></button>
+      <button data-act="maps" aria-label="Google Maps"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></button>
+      <button data-act="music" aria-label="YouTube Music"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></button>
+      <button data-act="mic" class="mic" aria-label="Voice command"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <button data-act="exit" aria-label="Exit car mode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h5v16h-5M10 17l-5-5 5-5M5 12h11"/></svg></button>
+    </nav>
+    <div class="car-main">
+      <div class="callbar hidden" id="callbar"><span class="dot rec"></span><b class="grow" id="cb-name">Call</b><span class="num" id="cb-time">0:00</span><button class="btn danger small-btn" id="cb-end">End</button></div>
+      <div class="car-panel" id="cp-dash">
+        <div class="tile t-drive">
+          <div id="cd-rec" class="hidden">
+            <div class="row between small muted"><span class="chip"><i class="dot rec"></i><b class="num" id="cd-time">0:00</b></span><span class="num" id="cd-km">0 m</span></div>
+            <div class="cd-hero">
+              <div><div class="car-speed num" id="cd-speed">0</div><div class="label">km/h</div></div>
+              <div class="grow"><div class="label" id="cd-ilabel">Right now</div><div class="mid num" id="cd-inst">–</div><div class="meter"><i id="cd-meter" style="width:0"></i></div></div>
+            </div>
+            <div class="coach hidden" id="cd-coach"></div>
+            <div class="grid" style="margin-top:12px">
+              <div class="stat"><span>Average</span><b id="cd-avg">–</b></div>
+              <div class="stat"><span>Fuel</span><b id="cd-fuel">0 mL</b></div>
+              <div class="stat"><span>Cost</span><b id="cd-cost">–</b></div>
+            </div>
+          </div>
+          <div id="cd-idle">
+            <div class="start-wrap"><button class="start-btn" id="cd-start"><span>Start drive<small>OBD + GPS</small></span></button><div class="spinner hidden" id="cd-spin"></div></div>
+            <p class="small muted" style="text-align:center;margin:0" id="cd-msg"></p>
+          </div>
+        </div>
+        <div class="tile t-nav">
+          <div id="cn-live" class="hidden" role="button">
+            <div class="label">Next</div>
+            <div class="car-turn" id="cn-title"></div>
+            <div id="cn-text"></div>
+            <div class="small muted" id="cn-sub"></div>
+          </div>
+          <div id="cn-idle">
+            <div class="row"><button class="voice-btn small" id="cn-say" aria-label="Say a destination"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button><div class="grow"><div style="font-weight:600">Where to?</div><div class="small muted">Tap and say a place</div></div></div>
+            <div class="chips" id="cn-chips"></div>
+          </div>
+        </div>
+        <div class="tile t-music">
+          <div class="np">
+            <div class="np-art" id="c-art"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm0 14.5a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13zM10 8.5v7l5.5-3.5L10 8.5z"/></svg></div>
+            <div class="grow" style="min-width:0"><div class="np-title" id="c-title">YouTube Music</div><div class="small muted np-artist" id="c-artist"></div></div>
+          </div>
+          <div class="np-bar hidden" id="c-bar"><div class="track"><i id="c-fill"></i></div></div>
+          <div class="row" style="justify-content:center;gap:22px;margin-top:10px">
+            <button class="mbtn" data-media="prev" aria-label="Previous"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zM9.5 12l8.5 6V6z"/></svg></button>
+            <button class="mbtn play" data-media="toggle" aria-label="Play or pause"><svg viewBox="0 0 24 24" fill="currentColor" id="c-icon"><path d="M8 5v14l11-7z"/></svg></button>
+            <button class="mbtn" data-media="next" aria-label="Next"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+          </div>
+        </div>
+      </div>
+      <div class="car-panel hidden" id="cp-phone"></div>
+      <div class="car-panel hidden" id="cp-msgs"></div>
+    </div>
+  </section>
+
+  <!-- incoming call, new message, confirm-before-send, picture-in-picture -->
+  <div class="overlay hidden" id="incoming">
+    <div class="label">Incoming call</div>
+    <div class="in-name" id="in-name"></div>
+    <div class="row" style="gap:28px;margin-top:28px">
+      <button class="round-btn decline" id="in-decline" aria-label="Decline"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg></button>
+      <button class="round-btn answer" id="in-answer" aria-label="Answer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg></button>
+    </div>
+  </div>
+  <div class="banner hidden" id="msg-banner">
+    <div class="grow" style="min-width:0"><div class="row between"><b id="mb-who"></b><span class="small muted" id="mb-app"></span></div><div class="mb-text" id="mb-text"></div></div>
+    <div class="row" style="margin-top:10px;gap:8px">
+      <button class="btn small-btn grow" id="mb-read">Read aloud</button>
+      <button class="btn primary small-btn grow" id="mb-reply">Reply</button>
+      <button class="btn small-btn" id="mb-close" aria-label="Dismiss">✕</button>
+    </div>
+  </div>
+  <div class="overlay hidden" id="confirm">
+    <div class="label" id="cf-title"></div>
+    <div class="cf-body" id="cf-body"></div>
+    <div class="row" style="gap:12px;margin-top:24px">
+      <button class="btn" id="cf-cancel" style="min-width:120px">Cancel</button>
+      <button class="btn primary" id="cf-go" style="min-width:160px">Send</button>
+    </div>
+  </div>
+  <div id="pip" class="hidden">
+    <div class="row between"><div><span class="pip-speed num" id="pp-speed">0</span><span class="small muted"> km/h</span></div><div class="pip-kmpl num" id="pp-kmpl"></div></div>
+    <div class="pip-nav" id="pp-nav"></div>
+    <div class="small muted pip-song" id="pp-song"></div>
+  </div>
 
   <!-- Report (full screen) -->
   <section class="view full hidden" id="v-report">

@@ -52,6 +52,20 @@ final class Store {
             o.put("home", p.getString("home", ""));
             o.put("work", p.getString("work", ""));
             o.put("speakSummary", p.getBoolean("speakSummary", true));
+            o.put("autoPrice", p.getBoolean("autoPrice", true));
+            o.put("priceCity", p.getString("priceCity", ""));
+            o.put("priceDate", p.getString("priceDate", ""));
+            o.put("priceHistory", p.getString("priceHistory", "{}"));
+            o.put("carBt", p.getString("carBt", ""));
+            o.put("carBtName", p.getString("carBtName", ""));
+            o.put("carAutoOpen", p.getBoolean("carAutoOpen", true));
+            o.put("carOnDrive", p.getBoolean("carOnDrive", true));
+            o.put("carOrientation", p.getString("carOrientation", "auto"));
+            o.put("carMaps", p.getString("carMaps", "pip"));
+            o.put("dnd", p.getBoolean("dnd", true));
+            o.put("announce", p.getBoolean("announce", true));
+            o.put("autoReply", p.getBoolean("autoReply", false));
+            o.put("autoReplyText", p.getString("autoReplyText", "I'm driving right now, I'll reply when I stop."));
             o.put("dir", dir(ctx).getAbsolutePath());
         } catch (Exception ignored) {
         }

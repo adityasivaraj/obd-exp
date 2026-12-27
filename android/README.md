@@ -1,6 +1,6 @@
 # Running the logger on an Android phone (one-tap buttons)
 
-> For drive analysis (map, efficient/inefficient stretches, tips) use the **Drive Coach** app instead:
+> For drive analysis (map, efficient/inefficient stretches, tips) use the **Drive Assist** app instead:
 > [../app/README.md](../app/README.md). It needs no Termux. These buttons still work for the raw commands.
 
 Tested design target: Samsung Galaxy S23, vLinker FS USB, USB-A to USB-C adapter (OTG). No root needed.

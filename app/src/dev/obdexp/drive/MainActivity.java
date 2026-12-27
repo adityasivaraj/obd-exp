@@ -41,6 +41,13 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.app.PictureInPictureParams;
+import android.app.RemoteAction;
+import android.content.pm.ActivityInfo;
+import android.graphics.drawable.Icon;
+import android.location.Location;
+import android.location.LocationManager;
+import android.util.Rational;
 import android.window.OnBackInvokedDispatcher;
 
 import org.json.JSONArray;
@@ -68,6 +75,11 @@ public class MainActivity extends Activity {
     private boolean ttsReady;
     private String ttsPending;
 
+    static volatile MainActivity live;
+    private static final String ACTION_PIP = "dev.obdexp.drive.PIP";
+    private static final int REQ_OTHER = 4;
+    private boolean carMode;
+    private String voiceTag = "";
     private WebView web;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean startPending, healthPending, pageReady;
@@ -142,7 +154,119 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
         }
+        IntentFilter pf = new IntentFilter(ACTION_PIP);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(pipAction, pf, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(pipAction, pf);
+        live = this;
+        Car.driving(this, false);      // in case the app was closed while in car mode
         handleIntent(getIntent(), true);
+    }
+
+    // ---------------------------------------------------------------- car mode and picture-in-picture
+    private final BroadcastReceiver pipAction = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            String a = i.getStringExtra("a");
+            if (a == null) return;
+            if (!MediaListener.control(MainActivity.this, a, 0))
+                mediaKey("next".equals(a) ? KeyEvent.KEYCODE_MEDIA_NEXT : KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+            ui.postDelayed(MainActivity.this::refreshPip, 700);
+        }
+    };
+
+    void carEvent(boolean connected) {
+        event("car", connected);
+    }
+
+    private void setCar(boolean on) {
+        carMode = on;
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(on);
+            setTurnScreenOn(on);
+        }
+        if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else if (!DriveService.busy()) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        String o = Store.prefs(this).getString("carOrientation", "auto");
+        setRequestedOrientation(on && "landscape".equals(o) ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : on && "portrait".equals(o) ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        refreshPip();
+        Car.driving(this, on);
+    }
+
+    private PictureInPictureParams pipParams() {
+        boolean playing = MediaListener.isPlaying(this);
+        List<RemoteAction> acts = new ArrayList<>();
+        acts.add(pipButton(playing ? R.drawable.ic_pause : R.drawable.ic_play, playing ? "Pause" : "Play", "toggle", 11));
+        acts.add(pipButton(R.drawable.ic_next, "Next", "next", 12));
+        PictureInPictureParams.Builder b = new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 11)).setActions(acts);
+        if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(carMode).setSeamlessResizeEnabled(true);
+        return b.build();
+    }
+
+    private RemoteAction pipButton(int icon, String title, String a, int code) {
+        PendingIntent pi = PendingIntent.getBroadcast(this, code, new Intent(ACTION_PIP).setPackage(getPackageName()).putExtra("a", a),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return new RemoteAction(Icon.createWithResource(this, icon), title, title, pi);
+    }
+
+    private void refreshPip() {
+        try {
+            setPictureInPictureParams(pipParams());
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void enterPip() {
+        if (isInPictureInPictureMode()) return;
+        try {
+            enterPictureInPictureMode(pipParams());
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (carMode && Build.VERSION.SDK_INT < 31) enterPip();
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean in, Configuration c) {
+        super.onPictureInPictureModeChanged(in, c);
+        js("app.onPip && app.onPip(" + in + ")");
+    }
+
+    /** Open another app from car mode: the dashboard floats over it (or sits beside it in split screen). */
+    private boolean openOutside(Intent i, String pkg) {
+        if (carMode) {
+            if ("split".equals(Store.prefs(this).getString("carMaps", "pip")))
+                i.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+            else enterPip();
+        }
+        return open(i, pkg);
+    }
+
+    private void maybeFuelPrice(boolean force) {
+        if (!force && !FuelPrice.due(this)) return;
+        if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            if (force) event("price", "Location permission is needed to find your city.");
+            return;
+        }
+        LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
+        Location best = null;
+        for (String p : lm.getProviders(true)) {
+            try {
+                Location l = lm.getLastKnownLocation(p);
+                if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
+            } catch (SecurityException ignored) {
+            }
+        }
+        if (best == null) {
+            if (force) event("price", "No location yet. Open Google Maps once, or start a drive.");
+            return;
+        }
+        final Location b = best;
+        new Thread(() -> event("price", FuelPrice.refresh(this, b.getLatitude(), b.getLongitude())), "fuel-price").start();
     }
 
     @Override
@@ -160,6 +284,11 @@ public class MainActivity extends Activity {
             if (pageReady) js("app.openReport(" + JSONObject.quote(report) + ")");
             else pendingReport = report;
         }
+        if (i.getBooleanExtra("car", false)) {
+            i.removeExtra("car");
+            Car.connected = true;
+            ui.postDelayed(() -> js("app.enterCar && app.enterCar()"), pageReady ? 0 : 1500);
+        }
         if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(i.getAction())) {
             i.setAction(Intent.ACTION_MAIN);
             if (Store.prefs(this).getBoolean("autoStart", true) && !DriveService.busy()) {
@@ -173,14 +302,18 @@ public class MainActivity extends Activity {
         super.onResume();
         if (startPending || healthPending) ui.postDelayed(this::continuePending, 300);
         if (pageReady) js("app.onResume && app.onResume()");
+        maybeFuelPrice(false);
     }
 
     @Override
     protected void onDestroy() {
         try {
             unregisterReceiver(usbPerm);
+            unregisterReceiver(pipAction);
         } catch (Exception ignored) {
         }
+        if (live == this) live = null;
+        if (carMode) Car.driving(this, false);
         if (tts != null) tts.shutdown();
         web.destroy();
         super.onDestroy();
@@ -194,7 +327,9 @@ public class MainActivity extends Activity {
 
     private void goBack() {
         web.evaluateJavascript("window.app ? app.back() : false", r -> {
-            if (!"true".equals(r)) moveTaskToBack(true);
+            if ("true".equals(r)) return;
+            if (carMode) enterPip();
+            else moveTaskToBack(true);
         });
     }
 
@@ -260,6 +395,7 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         if (code == REQ_PERMS) continuePending();
+        else event("perms", perms());
     }
 
     private boolean usbPermitted(UsbDevice d) {
@@ -329,12 +465,7 @@ public class MainActivity extends Activity {
     private void openMusic() {
         Intent i = getPackageManager().getLaunchIntentForPackage(YT_MUSIC);
         if (i == null) i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://music.youtube.com"));
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try {
-            startActivity(i);
-        } catch (ActivityNotFoundException e) {
-            event("toast", "YouTube Music isn't installed.");
-        }
+        if (!openOutside(i, null)) event("toast", "YouTube Music isn't installed.");
     }
 
     private void mediaKey(int code) {
@@ -375,14 +506,15 @@ public class MainActivity extends Activity {
     }
 
     private void navigate(String dest) {
-        if (!open(new Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(dest) + "&mode=d")), MediaListener.MAPS))
+        if (!openOutside(new Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(dest) + "&mode=d")), MediaListener.MAPS))
             open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=" + Uri.encode(dest))), null);
     }
 
-    private void voice() {
+    private void voice(String tag, String prompt) {
+        voiceTag = tag == null ? "" : tag;
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_PROMPT, "Navigate to…, play…, how am I doing?")
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, prompt == null || prompt.isEmpty() ? "Navigate to…, play…, call…, how am I doing?" : prompt)
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
         try {
             startActivityForResult(i, REQ_VOICE);
@@ -423,13 +555,45 @@ public class MainActivity extends Activity {
         }
     }
 
+    String perms() {
+        try {
+            return new JSONObject().put("notif", MediaListener.granted(this)).put("dnd", Car.dndAllowed(this))
+                    .put("overlay", Settings.canDrawOverlays(this)).put("phone", Phone.allowed(this)).put("bt", Car.btAllowed(this))
+                    .put("location", checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED).toString();
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    void requestPerms(String group) {
+        switch (group) {
+            case "phone": requestPermissions(Phone.PERMS, REQ_OTHER); break;
+            case "bt":
+                if (Build.VERSION.SDK_INT >= 31) requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQ_OTHER);
+                break;
+            case "location":
+                requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_OTHER);
+                break;
+            case "dnd": open(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS), null); break;
+            case "overlay":
+                open(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())), null);
+                break;
+            default: break;
+        }
+    }
+
     // ---------------------------------------------------------------- import
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         if (req == REQ_VOICE) {
             if (res == RESULT_OK && data != null) {
                 List<String> said = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-                if (said != null && !said.isEmpty()) event("voice", said.get(0));
+                if (said != null && !said.isEmpty()) {
+                    try {
+                        event("voice", new JSONObject().put("tag", voiceTag).put("text", said.get(0)));
+                    } catch (Exception ignored) {
+                    }
+                }
             }
             return;
         }
@@ -615,25 +779,126 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void mapsSearch(String q) {
-            ui.post(() -> open(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(q))), MediaListener.MAPS));
+            ui.post(() -> openOutside(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(q))), MediaListener.MAPS));
         }
 
         @JavascriptInterface
         public void openMaps() {
             ui.post(() -> {
                 Intent i = getPackageManager().getLaunchIntentForPackage(MediaListener.MAPS);
-                if (i == null || !open(i, null)) open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps")), null);
+                if (i == null || !openOutside(i, null)) open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps")), null);
             });
         }
 
         @JavascriptInterface
         public void openUrl(String url) {
-            if (url.startsWith("https://")) ui.post(() -> open(new Intent(Intent.ACTION_VIEW, Uri.parse(url)), MediaListener.MAPS));
+            if (url.startsWith("https://")) ui.post(() -> openOutside(new Intent(Intent.ACTION_VIEW, Uri.parse(url)), MediaListener.MAPS));
         }
 
         @JavascriptInterface
-        public void voice() {
-            ui.post(MainActivity.this::voice);
+        public void voice(String tag, String prompt) {
+            ui.post(() -> MainActivity.this.voice(tag, prompt));
+        }
+
+        // ---- car mode
+        @JavascriptInterface
+        public void carMode(boolean on) {
+            ui.post(() -> setCar(on));
+        }
+
+        @JavascriptInterface
+        public boolean carConnected() {
+            return Car.connected;
+        }
+
+        @JavascriptInterface
+        public void pipRefresh() {
+            ui.post(MainActivity.this::refreshPip);
+        }
+
+        @JavascriptInterface
+        public String btDevices() {
+            return Car.bonded(MainActivity.this);
+        }
+
+        // ---- messages
+        @JavascriptInterface
+        public String inbox() {
+            return MediaListener.inboxJson();
+        }
+
+        @JavascriptInterface
+        public int inboxVersion() {
+            return MediaListener.inboxVersion;
+        }
+
+        @JavascriptInterface
+        public boolean reply(String id, String text) {
+            return MediaListener.reply(MainActivity.this, id, text);
+        }
+
+        @JavascriptInterface
+        public void markRead(String id) {
+            MediaListener.markRead(MainActivity.this, id);
+        }
+
+        // ---- calls
+        @JavascriptInterface
+        public String call() {
+            return MediaListener.callJson();
+        }
+
+        @JavascriptInterface
+        public void answerCall() {
+            ui.post(() -> Phone.answer(MainActivity.this));
+        }
+
+        @JavascriptInterface
+        public void endCall() {
+            ui.post(() -> Phone.end(MainActivity.this, "ringing".equals(MediaListener.callState)));
+        }
+
+        @JavascriptInterface
+        public String favourites() {
+            return Phone.favourites(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public String recents() {
+            return Phone.recents(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public String findContact(String name) {
+            JSONObject o = Phone.find(MainActivity.this, name);
+            return o == null ? "" : o.toString();
+        }
+
+        @JavascriptInterface
+        public void dial(String number) {
+            ui.post(() -> {
+                try {
+                    Phone.dial(MainActivity.this, number);
+                } catch (Exception e) {
+                    event("toast", "Couldn't start the call.");
+                }
+            });
+        }
+
+        // ---- permissions and fuel price
+        @JavascriptInterface
+        public String perms() {
+            return MainActivity.this.perms();
+        }
+
+        @JavascriptInterface
+        public void requestPerms(String group) {
+            ui.post(() -> MainActivity.this.requestPerms(group));
+        }
+
+        @JavascriptInterface
+        public void fuelPriceNow() {
+            ui.post(() -> maybeFuelPrice(true));
         }
 
         @JavascriptInterface

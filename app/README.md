@@ -1,16 +1,22 @@
-# Drive Coach (Android app)
+# Drive Assist (Android app)
 
 A standalone Android app for the vLinker FS. It records each drive (engine values plus GPS) and then
 analyses it: the route on a map, which stretches were efficient and which weren't, why, and what to
 change. It doesn't need Termux: it talks to the adapter's FTDI chip directly through Android's USB host
 API, using the same read-only logic as `obd_logger.py`.
 
+It also stands in for Android Auto in a car that doesn't have it: a **car mode** dashboard with the drive
+numbers, Google Maps' next turn, music, calls, messages and voice, opened by itself when the phone
+connects to the car stereo over Bluetooth.
+
 ## What it does
 - **Drive tab:** one Start button, or it starts by itself when you plug in the adapter. While driving it
   shows speed, current and trip km/L, fuel used and cost, RPM, coolant, pedal and coasting distance, a
   live map, and coaching hints ("Easy on the pedal", "Coasting: no fuel", "Stopped for 2 min: switch
   off…"). Recording continues with the screen off or another app in front. It stops and saves by itself
-  when the engine is switched off or the adapter is unplugged, or from the notification's **Stop** button.
+  when the engine is switched off, or from the notification's **Stop** button. If the adapter drops out
+  (a loose plug or a USB splitter re-connecting), it waits up to a minute for it to come back and carries
+  on in the same file; only after that does it save and stop.
 - **Now playing:** the song, artist, album art and progress of YouTube Music (or whatever is playing), with
   play/pause, previous, next and tap-to-seek. It uses Android's media-session API, the one Android Auto
   and the lock screen use, so the buttons act on the player directly and show its real state. This
@@ -31,9 +37,36 @@ API, using the same read-only logic as `obd_logger.py`.
   | "pause", "next", "previous" | Controls the music |
   | "start the drive", "stop the drive" | Starts or stops recording |
   | "how am I doing?" | Speaks the trip so far: distance, km/L, fuel and cost |
+  | "call Amma", "call 98450 12345" | Finds the contact and calls after a 3-second countdown you can cancel |
+  | "answer", "decline", "hang up" | Answers, declines or ends a call |
+  | "read my messages" | Reads new messages aloud and marks them read |
+  | "reply to Ravi saying on my way", or just "reply" | Replies by voice, after a 5-second countdown you can cancel |
+  | "car mode", "exit car mode" | Opens or closes car mode |
 
   Anything else goes to Gemini as a question. The **Gemini** button opens Gemini, the phone's assistant,
   listening. When a drive ends, the app can speak a short summary (Settings).
+- **Car mode** (the Car mode button on the Drive tab, or by itself, see below):
+  - A full-screen dashboard in landscape or portrait: big speed, km/L right now with a colour bar, the
+    coaching hint, trip average, fuel and cost; Google Maps' next turn (or "Where to?" by voice and quick
+    buttons); and the now-playing card. A dock gives Phone, Messages, Maps, YouTube Music, the mic and Exit.
+  - It shows over the lock screen and keeps the screen on.
+  - Opening Maps or YouTube Music from car mode shrinks the dashboard to a **floating window**
+    (picture-in-picture) with speed, km/L, the next turn and the song, plus play/pause and next buttons.
+    Settings can use **split screen** instead. Back or Home in car mode also shrinks it to the window.
+  - **Calls:** an incoming call fills the screen with Answer and Decline; a bar with the caller, the
+    timer and End stays on top during the call. The Phone panel has starred contacts and recent calls,
+    and "Say a name".
+  - **Messages:** WhatsApp, SMS, Telegram and other chat messages show as a banner and are read aloud
+    (switch off in Settings). Reply by voice from the banner, the Messages panel or "reply to …". It uses
+    the reply button the chat app puts in its notification, the same way Android Auto does, so it only
+    works for apps that offer one (WhatsApp, Messages and Telegram do).
+  - **Do Not Disturb:** while car mode is on, a "Driving" Do Not Disturb rule silences everything except
+    starred contacts, repeat callers, alarms and media.
+  - **Auto-reply** (off by default): one reply per chat per drive, never to groups, with your own text.
+  - **Opens by itself:** pick the car stereo in Settings. When the phone connects to it, car mode opens
+    (with "Display over other apps" allowed), or a "Car connected" notification appears to tap. Starting a
+    drive also opens it (Settings). When the drive ends, car mode closes and the report opens; when the
+    stereo disconnects and nothing is recording, car mode closes.
 - **Trips tab:** every drive with distance, time, km/L, cost and a 0–100 score, plus totals.
 - **Drive report:**
   - The route on a map, coloured green (efficient), amber (average) or red (inefficient). Hard
@@ -47,29 +80,46 @@ API, using the same read-only logic as `obd_logger.py`.
 - **Health tab:** the `info` and `mode06` checks: check-engine light, fault codes with descriptions,
   readiness self-tests, battery and on-board test results. Saved as `info-*.txt` and `mode06-*.txt`.
 - **Settings:** fuel blend (E20/E10/E0), fuel price, car weight, auto-start, music on start, keep the
-  screen on, and import of older CSV logs.
+  screen on, car mode options, a list of permissions with Allow buttons, and import of older CSV logs.
+- **Fuel price, updated daily:** once a day (when the app opens or a drive gets its first GPS fix) the
+  phone's position is turned into a city name by Android's geocoder (Google's location service), and the
+  app reads that city's petrol price from Business Today's daily price page
+  (`businesstoday.in/fuel-price/petrol-price-in-<city>-today`). Business Today only sees the city name.
+  Each day's price is kept, so every drive is costed at the price on its own day. "Update now" is in
+  Settings; switch the daily update off to keep a price you typed in.
 
 ## Install / update (from the PC, phone on USB debugging)
 ```powershell
 powershell -ExecutionPolicy Bypass -File app\build.ps1 -Install
 ```
-This builds `app/build/drive-coach.apk` and installs it. No Gradle needed: it uses the Android SDK and
+This builds `app/build/drive-assist.apk` and installs it. No Gradle needed: it uses the Android SDK and
 Android Studio's built-in JDK. Run without `-Install` to only build; the APK can then be copied to the
 phone and opened there.
 
 First run on the phone:
-1. Plug in the adapter. Android asks which app should open the USB device: choose **Drive Coach** and
+1. Plug in the adapter. Android asks which app should open the USB device: choose **Drive Assist** and
    **Always**. That also gives it USB permission, so later drives start without questions.
 2. At the first Start, allow **location** ("While using the app") for the map, and **notifications**
    for the recording notification. Without location it still records, just without a map.
-3. On the music card, tap **Allow** and switch on notification access for Drive Coach. That gives the
+3. On the music card, tap **Allow** and switch on notification access for Drive Assist. That gives the
    song info and direct controls, and Google Maps' next turn. The app only reads the media sessions and
    Maps' navigation notification; nothing is stored or sent. If Android says it's a "restricted
-   setting" (only after installing an APK from a file), go to Settings > Apps > Drive Coach > ⋮ >
+   setting" (only after installing an APK from a file), go to Settings > Apps > Drive Assist > ⋮ >
    **Allow restricted settings** first.
 4. Optional: set Home and Work in Settings for "navigate home" and the quick buttons.
-5. Recommended: Settings > Apps > Drive Coach > Battery > **Unrestricted**, so Samsung never pauses a
+5. For car mode, in Settings: pick the **car stereo** (allow "Nearby devices"), then go through the
+   **Permissions** card: phone and contacts (calls), Do Not Disturb access, and "Display over other apps"
+   (so car mode can open by itself when the car connects).
+6. Recommended: Settings > Apps > Drive Assist > Battery > **Unrestricted**, so Samsung never pauses a
    long recording.
+
+## Power: phone charging while the vLinker is plugged in
+The vLinker uses the phone's only USB-C port, so the phone doesn't charge, and car mode with GPS, Maps and
+music drains it. A USB-C hub with **USB-PD pass-through** fixes that: it has a USB-C power input (from a
+USB-C PD car charger, 20 W or more) and a USB-A data port for the vLinker, and the phone charges while it
+talks to the adapter. Plain "Y" splitter cables without PD usually give either charging or data, not
+both. Some hubs briefly drop the USB devices when the charger is plugged in or out; the app waits up to a
+minute for the adapter to come back, so the drive continues.
 
 ## Files
 Drives are saved in **Documents/OBD** on the phone as `obd-<date>-<time>.csv`. They have the same columns
@@ -115,8 +165,11 @@ The thresholds and reference curve are at the top of `assets/analysis.js`.
 | `src/.../Elm.java`, `Obd.java` | ELM327 protocol and PID table (read-only allowlist: 01 03 06 07 09 0A 22) |
 | `src/.../DriveService.java` | Foreground service that records OBD + GPS to CSV and computes live trip numbers |
 | `src/.../HealthCheck.java` | `info` + `mode06` |
-| `src/.../MainActivity.java` | WebView host, permissions, USB permission, import, Maps / music / voice / Gemini intents, speech |
-| `src/.../MediaListener.java` | Notification access: media sessions (now playing, controls) and Google Maps' next turn |
+| `src/.../MainActivity.java` | WebView host, permissions, USB permission, import, Maps / music / voice / Gemini intents, speech, car mode and the floating window |
+| `src/.../MediaListener.java` | Notification access: media sessions, Google Maps' next turn, chat messages and replies, calls |
+| `src/.../Car.java` | Car stereo Bluetooth connect/disconnect, and the driving Do Not Disturb rule |
+| `src/.../Phone.java` | Contacts, favourites, recent calls, placing and answering calls |
+| `src/.../FuelPrice.java` | The daily petrol price for your city |
 | `assets/analysis.js` | The drive analysis (plain JS, also runs in Node for testing) |
 | `assets/app.js`, `index.html`, `app.css` | The interface |
 | `assets/vendor/leaflet.*` | Leaflet 1.9.4 for the maps (tiles © OpenStreetMap) |

@@ -1,4 +1,4 @@
-# Builds the Drive Coach app (app/build/drive-coach.apk) without Gradle, using the Android SDK and the
+# Builds the Drive Assist app (app/build/drive-assist.apk) without Gradle, using the Android SDK and the
 # JDK that comes with Android Studio. Run from anywhere in PowerShell:
 #     powershell -ExecutionPolicy Bypass -File app\build.ps1            build only
 #     powershell -ExecutionPolicy Bypass -File app\build.ps1 -Install   build, then install on the phone over adb
@@ -60,7 +60,7 @@ if (-not (Test-Path $ks)) {
     Run "$env:JAVA_HOME\bin\keytool.exe" @("-genkeypair", "-keystore", $ks, "-storepass", "android", "-keypass", "android",
         "-alias", "androiddebugkey", "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000", "-dname", "CN=Android Debug,O=Android,C=US")
 }
-$apk = "$out\drive-coach.apk"
+$apk = "$out\drive-assist.apk"
 Run "$tools\apksigner.bat" @("sign", "--ks", $ks, "--ks-pass", "pass:android", "--key-pass", "pass:android",
     "--ks-key-alias", "androiddebugkey", "--out", $apk, "$out\aligned.apk")
 Write-Host "Built $apk (version $name)"
