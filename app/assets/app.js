@@ -14,7 +14,8 @@
   };
 
   // ------------------------------------------------------------------ settings
-  const DEFAULTS = { fuel: "E20", price: 103, currency: "₹", mass: 1350, autoStart: true, musicOnStart: false, keepScreen: true, dir: "" };
+  const DEFAULTS = { fuel: "E20", price: 103, currency: "₹", mass: 1350, autoStart: true, musicOnStart: false, keepScreen: true,
+    speakSummary: true, home: "", work: "", dir: "" };
   let S = Object.assign({}, DEFAULTS);
   try { S = Object.assign(S, N ? JSON.parse(N.getSettings()) : store.get("settings") || {}); } catch (e) { /* defaults */ }
   function saveSettings() {
@@ -157,7 +158,7 @@
         if (N) N.keepScreenOn(false);
         if (liveMap) { liveMap.remove(); liveMap = null; }
         trackLen = 0;
-        if (s.lastDrive) setTimeout(() => openReport(s.lastDrive), 600);
+        if (s.lastDrive) setTimeout(() => openReport(s.lastDrive, S.speakSummary), 600);
       }
       const busy = s.state === "connecting" || s.state === "stopping" || Date.now() - startClicked < 2500 && s.state !== "error";
       const last = s.lastDrive || (store.get("lastDrive") || null);
@@ -168,7 +169,7 @@
           <div class="start-wrap"><button class="start-btn" id="start"><span>Start drive<small>OBD + GPS</small></span></button></div>
           ${s.state === "error" ? `<div class="coach bad">${ICON_SVG.warn}<span>${esc(s.msg)}</span></div>` :
             s.msg ? `<div class="coach info"><span>${esc(s.msg)}</span></div>` :
-            `<p class="small muted" style="text-align:center;margin:0">Plug the vLinker into the car and the phone, then tap Start${S.autoStart ? ", or just plug it in: recording starts by itself" : ""}. Recording continues with the screen off and with YouTube Music open.</p>`}`}
+            `<p class="small muted" style="text-align:center;margin:0">${S.autoStart ? "Plug in the vLinker and recording starts by itself, or tap Start." : "Plug in the vLinker, then tap Start."} It keeps recording with the screen off.</p>`}`}
         </div>
         ${last ? `<div class="card trip" id="last-drive" role="button">
             <div class="score ${ratingOf(sum && sum.score)}">${sum ? sum.score : "…"}</div>
@@ -228,10 +229,130 @@
   }
   setInterval(poll, 1000);
 
-  // music
+  // ------------------------------------------------------------------ now playing (YouTube Music or whatever plays)
+  let np = { access: false }, npAt = 0, npArtId = "", npHold = 0;
+  const ICON_PLAY = '<path d="M8 5v14l11-7z"/>', ICON_PAUSE = '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>';
+  const mmss = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+  function pollMedia() {
+    if (!N || !N.nowPlaying) return;
+    try { np = JSON.parse(N.nowPlaying()); npAt = Date.now(); } catch (e) { return; }
+    if (np.artId && np.artId !== npArtId) {
+      npArtId = np.artId;
+      const art = N.nowPlayingArt();
+      const el = $("#np-art");
+      el.style.backgroundImage = art ? `url("${art}")` : "";
+      el.classList.toggle("has-art", !!art);
+    }
+    renderMedia();
+  }
+  function renderMedia() {
+    $("#np-access").classList.toggle("hidden", !N || !!np.access);
+    const has = !!np.title;
+    $("#np-title").textContent = has ? np.title : "YouTube Music";
+    $("#np-artist").textContent = has ? [np.artist, np.album].filter(Boolean).join(" · ") : np.access ? "Nothing playing. Tap play to resume, or say \"play …\"" : "Tap play to resume the last song";
+    if (!has && npArtId) { npArtId = ""; $("#np-art").style.backgroundImage = ""; $("#np-art").classList.remove("has-art"); }
+    if (Date.now() > npHold) $("#np-icon").innerHTML = np.playing ? ICON_PAUSE : ICON_PLAY;
+    const dur = np.dur > 0 ? np.dur : 0;
+    $("#np-bar").classList.toggle("hidden", !(has && dur));
+    if (has && dur) {
+      const pos = Math.min(dur, (np.pos || 0) + (np.playing ? (Date.now() - npAt) * (np.speed || 1) : 0));
+      $("#np-fill").style.width = (pos / dur * 100) + "%";
+      $("#np-pos").textContent = mmss(pos);
+      $("#np-dur").textContent = mmss(dur);
+    }
+  }
   $("#music-open").onclick = () => (N ? N.openMusic() : window.open("https://music.youtube.com"));
-  $$("[data-media]").forEach((b) => b.addEventListener("click", () => N && N.media(b.dataset.media)));
-  if (N && !N.musicInstalled()) $("#music-sub").textContent = "Not installed: opens music.youtube.com";
+  $("#np-allow").onclick = () => N && N.openNotificationAccess();
+  $$("[data-media]").forEach((b) => b.addEventListener("click", () => {
+    if (!N) return;
+    const a = b.dataset.media;
+    if (a === "toggle") {           // show the new state at once; the session confirms it a moment later
+      np.playing = !np.playing; npHold = Date.now() + 1200;
+      $("#np-icon").innerHTML = np.playing ? ICON_PAUSE : ICON_PLAY;
+    }
+    N.media(a);
+    setTimeout(pollMedia, 350); setTimeout(pollMedia, 1100);
+  }));
+  $("#np-track").addEventListener("click", (e) => {
+    if (!N || !np.dur) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    N.seek(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * np.dur);
+    setTimeout(pollMedia, 400);
+  });
+  setInterval(() => { if (view === "drive" && !reportOpen && !document.hidden) { pollMedia(); pollNav(); } else renderMedia(); }, 1000);
+
+  // ------------------------------------------------------------------ Google Maps
+  let navLive = false;
+  function pollNav() {
+    if (!N || !N.navInfo) return;
+    let n;
+    try { n = JSON.parse(N.navInfo()); } catch (e) { return; }
+    navLive = !!n.active;
+    $("#nav-live").classList.toggle("hidden", !navLive);
+    $("#nav-idle").classList.toggle("hidden", navLive);
+    if (navLive) { $("#nav-title").textContent = n.title; $("#nav-text").textContent = n.text || ""; $("#nav-sub").textContent = n.sub || ""; }
+  }
+  function renderNavChips() {
+    const chips = [];
+    if (S.home) chips.push(["Home", () => N.navigate(S.home)]);
+    if (S.work) chips.push(["Work", () => N.navigate(S.work)]);
+    chips.push(["Petrol pump", () => N.mapsSearch("petrol pump")], ["Parking", () => N.mapsSearch("parking")],
+      ["CNG", () => N.mapsSearch("CNG station")], ["Open Maps", () => N.openMaps()]);
+    if (!S.home) chips.splice(chips.length - 1, 0, ["Set home…", () => show("settings")]);
+    const el = $("#nav-chips");
+    el.innerHTML = chips.map((c, i) => `<button type="button" data-i="${i}">${esc(c[0])}</button>`).join("");
+    $$("button", el).forEach((b) => b.addEventListener("click", () => { if (!N && chips[+b.dataset.i][0] !== "Set home…") return toast("Needs the Android app."); chips[+b.dataset.i][1](); }));
+  }
+  $("#nav-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const d = $("#nav-dest").value.trim();
+    if (!d) return;
+    if (!N) return toast("Needs the Android app.");
+    N.navigate(resolvePlace(d));
+    $("#nav-dest").blur();
+  });
+  $("#nav-open").onclick = () => N && N.openMaps();
+  function resolvePlace(p) {
+    const l = p.toLowerCase().replace(/[.!?]$/, "").trim();
+    if (/^(my )?(home|house)$/.test(l) && S.home) return S.home;
+    if (/^(my )?(work|office)$/.test(l) && S.work) return S.work;
+    return p;
+  }
+
+  // ------------------------------------------------------------------ voice
+  function tripSentence() {
+    const s = st;
+    if (s.state === "recording") {
+      const m = Math.round(s.elapsed / 60);
+      return `So far ${spokenKm(s.km)} in ${m} minute${m === 1 ? "" : "s"}` +
+        (s.kmpl ? `, at ${(+s.kmpl).toFixed(1)} kilometres per litre` : "") +
+        `. Fuel used ${Math.round((s.fuelL || 0) * 1000)} millilitres` + (S.price > 0 ? `, about ${Math.round((s.fuelL || 0) * S.price)} rupees.` : ".");
+    }
+    const last = store.get("lastDrive"), sum = last && summaryFor(last);
+    return sum ? `Your last drive was ${spokenKm(sum.km)} at ${sum.kmpl ? sum.kmpl.toFixed(1) : "unknown"} kilometres per litre, score ${sum.score}.` : "No drive is being recorded.";
+  }
+  const spokenKm = (km) => (km < 1 ? `${Math.round((km || 0) * 1000)} metres` : `${km.toFixed(1)} kilometres`);
+  function handleVoice(raw) {
+    const t = raw.trim().replace(/[.!?]+$/, ""), l = t.toLowerCase();
+    let m, did;
+    if (/\b(start|begin)\b.*\b(drive|recording|logging|trip)\b/.test(l)) { N.startDrive(); startClicked = Date.now(); did = "Starting the drive"; }
+    else if (/\b(stop|end|finish|save)\b.*\b(drive|recording|logging|trip)\b/.test(l)) { N.stopDrive(); did = "Stopping and saving the drive"; }
+    else if (/^(pause|stop)( the)?( music| song| playback)?$/.test(l)) { N.media("pause"); did = "Paused"; }
+    else if (/^(resume|play|continue|unpause)( the)?( music| song)?$/.test(l)) { N.media("play"); did = "Playing"; }
+    else if (/^(next|skip)( song| track)?$/.test(l)) { N.media("next"); did = "Next song"; }
+    else if (/^(previous|go back|last)( song| track)?$/.test(l)) { N.media("prev"); did = "Previous song"; }
+    else if ((m = t.match(/^(?:play|put on|listen to)\s+(.+?)(?:\s+on youtube music)?$/i))) { N.playMusic(m[1]); did = `Playing "${m[1]}" on YouTube Music`; }
+    else if ((m = t.match(/^(?:navigate|directions|take me|drive|route|go)\s+(?:me\s+)?(?:to\s+)?(.+)$/i))) { const d = resolvePlace(m[1]); N.navigate(d); did = `Navigating to ${d}`; }
+    else if (/\b(petrol|fuel|gas|diesel)\b.*\b(pump|station|bunk)\b|\b(pump|station|bunk)\b.*\b(near|nearby)\b/.test(l)) { N.mapsSearch("petrol pump"); did = "Petrol pumps nearby"; }
+    else if (/\bparking\b/.test(l)) { N.mapsSearch("parking"); did = "Parking nearby"; }
+    else if (/^(open )?(google )?maps$/.test(l)) { N.openMaps(); did = "Opening Google Maps"; }
+    else if (/how am i doing|how('s| is) (my|the) (drive|trip|mileage)|\b(mileage|fuel economy|efficiency|km per litre|kilometres per litre|fuel used)\b/.test(l)) {
+      const say = tripSentence(); N.speak(say); did = say;
+    } else { N.askGemini(t); did = "Asking Gemini"; }
+    $("#voice-sub").innerHTML = `<b style="color:var(--text)">"${esc(t)}"</b> · ${esc(did)}`;
+  }
+  $("#voice-btn").onclick = () => (N ? N.voice() : toast("Voice needs the Android app."));
+  $("#gemini-btn").onclick = () => (N ? N.assistant() : window.open("https://gemini.google.com"));
 
   // ------------------------------------------------------------------ trips
   const memFiles = {};   // browser mode: name -> text
@@ -311,7 +432,7 @@
 
   // ------------------------------------------------------------------ report
   let rep = null, repName = null, repMap = null, repLayers = [], chartMetric = "v";
-  async function openReport(name) {
+  async function openReport(name, speakIt) {
     repName = name;
     reportOpen = true;
     $("#v-report").classList.remove("hidden");
@@ -326,6 +447,11 @@
       const d = listDrives().find((x) => x.name === name);
       if (d) store.set(sumKey(d), makeSummary(rep));
       if (repName === name) renderReport(rep);
+      if (speakIt && N && rep.km > 0.1) {
+        const top = rep.tips.find((x) => x.wasteMl >= 5);
+        N.speak(`Drive saved. ${spokenKm(rep.km)} at ${rep.kmpl ? rep.kmpl.toFixed(1) : "unknown"} kilometres per litre. Score ${rep.score}.` +
+          (top ? ` Biggest saving: ${top.title.toLowerCase()}.` : " Smooth drive."));
+      }
     } catch (e) {
       $("#report").innerHTML = `<div class="card"><h2>Couldn't analyse this file</h2><p class="muted">${esc(e.message || e)}</p></div>`;
     }
@@ -414,6 +540,7 @@
         <div class="label" style="margin-top:12px">Efficiency along the way</div>
         <div class="ribbon">${r.segments.map((s) => `<i class="${s.rating}-c" style="flex:${Math.max(0.02, s.km)}" title="${f1(s.kmpl)} km/L"></i>`).join("")}</div>
         <div class="row between small muted"><span>Start ${when ? fClock(when) : ""}</span><span>${fKm(r.km)}</span></div>
+        ${r.hasGps ? `<button class="btn block route" id="r-gmaps"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Open this route in Google Maps</button>` : ""}
         <div class="legend"><span><i class="good-c"></i>Efficient</span><span><i class="fair-c"></i>Average</span><span><i class="poor-c"></i>Inefficient</span>${r.events.length ? `<span>● events: tap for details</span>` : ""}</div>
       </div>
 
@@ -455,7 +582,17 @@
         ${r.stretches.map((s) => stretchCard(s, s.rating !== "good")).join("")}</details></div>
       <p class="small muted" style="text-align:center">${esc(r.name)} · ${r.rows} readings · ${esc(r.fuelLabel)}</p>`;
 
-    if (r.hasGps) drawReportMap(r, clock);
+    if (r.hasGps) {
+      drawReportMap(r, clock);
+      $("#r-gmaps").onclick = () => {
+        const pts = r.segments.flatMap((sg) => sg.coords);
+        const ll = (p) => `${p[0].toFixed(5)},${p[1].toFixed(5)}`;
+        const way = [];
+        for (let k = 1; k <= 8; k++) way.push(ll(pts[Math.floor(pts.length * k / 9)]));
+        const url = `https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${ll(pts[0])}&destination=${ll(pts[pts.length - 1])}&waypoints=${encodeURIComponent(way.join("|"))}`;
+        N ? N.openUrl(url) : window.open(url);
+      };
+    }
     $$("[data-stretch]").forEach((el) => el.addEventListener("click", () => focusStretch(+el.dataset.stretch)));
     $$("#chart-tabs button").forEach((b) => b.addEventListener("click", () => {
       chartMetric = b.dataset.m;
@@ -601,13 +738,15 @@
   function renderSettings() {
     $("#s-fuel").value = S.fuel; $("#s-price").value = S.price; $("#s-currency").value = S.currency; $("#s-mass").value = S.mass;
     $("#s-autoStart").checked = !!S.autoStart; $("#s-musicOnStart").checked = !!S.musicOnStart; $("#s-keepScreen").checked = !!S.keepScreen;
+    $("#s-speakSummary").checked = !!S.speakSummary; $("#s-home").value = S.home || ""; $("#s-work").value = S.work || "";
     $("#s-dir").textContent = S.dir || (N ? "" : "(browser: files you open)");
     $("#s-import").classList.toggle("hidden", !N);
   }
   [["s-fuel", "fuel"], ["s-price", "price", Number], ["s-currency", "currency"], ["s-mass", "mass", Number]].forEach(([id, key, conv]) => {
     $("#" + id).addEventListener("change", (e) => { S[key] = conv ? conv(e.target.value) || DEFAULTS[key] : e.target.value || DEFAULTS[key]; saveSettings(); });
   });
-  ["autoStart", "musicOnStart", "keepScreen"].forEach((k) => $("#s-" + k).addEventListener("change", (e) => { S[k] = e.target.checked; saveSettings(); }));
+  ["home", "work"].forEach((k) => $("#s-" + k).addEventListener("change", (e) => { S[k] = e.target.value.trim(); saveSettings(); renderNavChips(); }));
+  ["autoStart", "musicOnStart", "keepScreen", "speakSummary"].forEach((k) => $("#s-" + k).addEventListener("change", (e) => { S[k] = e.target.checked; saveSettings(); }));
 
   // ------------------------------------------------------------------ called from Android
   window.app = {
@@ -617,17 +756,21 @@
       return false;
     },
     openReport(name) { show("trips"); openReport(name); },
-    onResume() { poll(); if (view === "trips" && !reportOpen) renderTrips(); },
+    onResume() { poll(); pollMedia(); pollNav(); if (view === "trips" && !reportOpen) renderTrips(); },
     onNative(name, payload) {
       if (name === "startFailed") { startClicked = 0; toast(payload); st.msg = payload; lastIdleHtml = ""; renderLive(); }
       else if (name === "started") { startClicked = Date.now(); }
       else if (name === "toast") toast(payload);
+      else if (name === "voice") handleVoice(payload);
       else if (name === "imported") { toast(`Imported ${payload} file${payload === "1" ? "" : "s"}`); if (view === "trips") renderTrips(); }
       else if (name === "health") { try { renderHealth(JSON.parse(payload)); } catch (e) { renderHealth({ ok: false, error: String(e) }); } }
     },
   };
 
   if (!N) { $("#chip-adapter").classList.add("hidden"); $("#chip-gps").classList.add("hidden"); show("trips"); }
+  renderNavChips();
   poll();
+  pollMedia();
+  pollNav();
   renderLive();
 })();

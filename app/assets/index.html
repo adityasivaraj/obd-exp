@@ -16,21 +16,55 @@
       <span class="chip" id="chip-gps"><i class="dot"></i><span>GPS</span></span>
     </header>
     <div id="live"></div>
-    <div class="card">
-      <div class="music">
-        <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm0 14.5a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13zM10 8.5v7l5.5-3.5L10 8.5z"/></svg></div>
-        <div class="grow">
-          <div style="font-weight:600">YouTube Music</div>
-          <div class="small muted" id="music-sub">Controls whatever is playing</div>
+    <div class="card" id="music-card">
+      <div class="np">
+        <div class="np-art" id="np-art"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm0 14.5a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13zM10 8.5v7l5.5-3.5L10 8.5z"/></svg></div>
+        <div class="grow" style="min-width:0">
+          <div class="np-title" id="np-title">YouTube Music</div>
+          <div class="small muted np-artist" id="np-artist">Nothing playing</div>
         </div>
-        <button class="btn primary" id="music-open">Open</button>
+        <button class="btn small-btn" id="music-open">Open</button>
       </div>
-      <div class="row" style="justify-content:center;gap:18px;margin-top:12px">
+      <div class="np-bar hidden" id="np-bar"><div class="track" id="np-track"><i id="np-fill"></i></div>
+        <div class="row between small muted num"><span id="np-pos">0:00</span><span id="np-dur">0:00</span></div></div>
+      <div class="row" style="justify-content:center;gap:22px;margin-top:10px">
         <button class="mbtn" data-media="prev" aria-label="Previous"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zM9.5 12l8.5 6V6z"/></svg></button>
-        <button class="mbtn" data-media="play" aria-label="Play or pause" style="width:60px;height:60px"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7zM4 5h0z"/></svg></button>
+        <button class="mbtn play" data-media="toggle" id="np-play" aria-label="Play or pause"><svg viewBox="0 0 24 24" fill="currentColor" id="np-icon"><path d="M8 5v14l11-7z"/></svg></button>
         <button class="mbtn" data-media="next" aria-label="Next"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
       </div>
+      <div class="coach info hidden" id="np-access" style="margin-top:12px"><span class="grow small" style="font-weight:500">Turn on notification access to see the song and control it directly. It also shows Google Maps' next turn here.</span><button class="btn primary small-btn" id="np-allow">Allow</button></div>
     </div>
+    <div class="card">
+      <div class="row">
+        <button class="voice-btn" id="voice-btn" aria-label="Voice command">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+        </button>
+        <div class="grow">
+          <div style="font-weight:600">Voice</div>
+          <div class="small muted" id="voice-sub">Say "navigate home", "play …" or "how am I doing?". Anything else goes to Gemini.</div>
+        </div>
+        <button class="btn gemini" id="gemini-btn" aria-label="Talk to Gemini">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 2c.6 5.3 4.7 9.4 10 10-5.3.6-9.4 4.7-10 10-.6-5.3-4.7-9.4-10-10 5.3-.6 9.4-4.7 10-10z"/></svg>Gemini
+        </button>
+      </div>
+    </div>
+
+    <div class="card" id="nav-card">
+      <div id="nav-live" class="hidden">
+        <div class="row between"><div class="label" style="margin:0">Google Maps</div><button class="btn small-btn" id="nav-open">Open Maps</button></div>
+        <div class="nav-turn" id="nav-title"></div>
+        <div id="nav-text"></div>
+        <div class="small muted" id="nav-sub"></div>
+      </div>
+      <div id="nav-idle">
+        <form class="row" id="nav-form" autocomplete="off">
+          <input type="search" id="nav-dest" class="grow text-in" placeholder="Where to?" enterkeyhint="go">
+          <button class="btn primary" type="submit">Go</button>
+        </form>
+        <div class="chips" id="nav-chips"></div>
+      </div>
+    </div>
+
   </section>
 
   <!-- Trips -->
@@ -70,6 +104,9 @@
         <label class="switch"><input type="checkbox" id="s-autoStart"><span></span></label></div>
       <div class="field"><div><div>Open YouTube Music when a drive starts</div></div><label class="switch"><input type="checkbox" id="s-musicOnStart"><span></span></label></div>
       <div class="field"><div><div>Keep the screen on while recording</div></div><label class="switch"><input type="checkbox" id="s-keepScreen"><span></span></label></div>
+      <div class="field"><div><div>Speak a summary when a drive ends</div></div><label class="switch"><input type="checkbox" id="s-speakSummary"><span></span></label></div>
+      <div class="field"><div><div>Home</div><div class="small muted">For "navigate home"</div></div><input type="text" id="s-home" placeholder="Address or place"></div>
+      <div class="field"><div><div>Work</div><div class="small muted">For "navigate to work"</div></div><input type="text" id="s-work" placeholder="Address or place"></div>
     </div>
     <div class="card">
       <h2>Logs</h2>

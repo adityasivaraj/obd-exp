@@ -11,8 +11,29 @@ API, using the same read-only logic as `obd_logger.py`.
   live map, and coaching hints ("Easy on the pedal", "Coasting: no fuel", "Stopped for 2 min: switch
   off…"). Recording continues with the screen off or another app in front. It stops and saves by itself
   when the engine is switched off or the adapter is unplugged, or from the notification's **Stop** button.
-- **YouTube Music:** the Open button plus play/pause/previous/next controls on the Drive tab. Settings can
-  open YouTube Music automatically when a drive starts.
+- **Now playing:** the song, artist, album art and progress of YouTube Music (or whatever is playing), with
+  play/pause, previous, next and tap-to-seek. It uses Android's media-session API, the one Android Auto
+  and the lock screen use, so the buttons act on the player directly and show its real state. This
+  needs **notification access** (the Allow button on the card); without it the buttons fall back to
+  plain media keys, with no song info. Settings can open YouTube Music when a drive starts.
+- **Google Maps:** a "Where to?" box and quick buttons (Home, Work, petrol pump, parking, CNG) that start
+  Google Maps turn-by-turn navigation or a nearby search. While Maps navigates, its next turn, distance
+  and ETA show on the Drive tab (read from Maps' notification, with the same notification access).
+  Drive reports with GPS have **Open this route in Google Maps**. Apps can't embed or control Google
+  Maps itself, so the app hands over to it; recording continues in the background.
+- **Voice and Gemini:** the mic button understands these commands:
+
+  | Say | Does |
+  |---|---|
+  | "navigate home", "take me to MG Road" | Starts Google Maps navigation |
+  | "nearest petrol pump", "parking" | Searches nearby in Google Maps |
+  | "play \<song / artist / playlist\>" | Plays it on YouTube Music |
+  | "pause", "next", "previous" | Controls the music |
+  | "start the drive", "stop the drive" | Starts or stops recording |
+  | "how am I doing?" | Speaks the trip so far: distance, km/L, fuel and cost |
+
+  Anything else goes to Gemini as a question. The **Gemini** button opens Gemini, the phone's assistant,
+  listening. When a drive ends, the app can speak a short summary (Settings).
 - **Trips tab:** every drive with distance, time, km/L, cost and a 0–100 score, plus totals.
 - **Drive report:**
   - The route on a map, coloured green (efficient), amber (average) or red (inefficient). Hard
@@ -41,7 +62,13 @@ First run on the phone:
    **Always**. That also gives it USB permission, so later drives start without questions.
 2. At the first Start, allow **location** ("While using the app") for the map, and **notifications**
    for the recording notification. Without location it still records, just without a map.
-3. Recommended: Settings > Apps > Drive Coach > Battery > **Unrestricted**, so Samsung never pauses a
+3. On the music card, tap **Allow** and switch on notification access for Drive Coach. That gives the
+   song info and direct controls, and Google Maps' next turn. The app only reads the media sessions and
+   Maps' navigation notification; nothing is stored or sent. If Android says it's a "restricted
+   setting" (only after installing an APK from a file), go to Settings > Apps > Drive Coach > ⋮ >
+   **Allow restricted settings** first.
+4. Optional: set Home and Work in Settings for "navigate home" and the quick buttons.
+5. Recommended: Settings > Apps > Drive Coach > Battery > **Unrestricted**, so Samsung never pauses a
    long recording.
 
 ## Files
@@ -88,7 +115,8 @@ The thresholds and reference curve are at the top of `assets/analysis.js`.
 | `src/.../Elm.java`, `Obd.java` | ELM327 protocol and PID table (read-only allowlist: 01 03 06 07 09 0A 22) |
 | `src/.../DriveService.java` | Foreground service that records OBD + GPS to CSV and computes live trip numbers |
 | `src/.../HealthCheck.java` | `info` + `mode06` |
-| `src/.../MainActivity.java` | WebView host, permissions, USB permission, import, YouTube Music, media keys |
+| `src/.../MainActivity.java` | WebView host, permissions, USB permission, import, Maps / music / voice / Gemini intents, speech |
+| `src/.../MediaListener.java` | Notification access: media sessions (now playing, controls) and Google Maps' next turn |
 | `assets/analysis.js` | The drive analysis (plain JS, also runs in Node for testing) |
 | `assets/app.js`, `index.html`, `app.css` | The interface |
 | `assets/vendor/leaflet.*` | Leaflet 1.9.4 for the maps (tiles © OpenStreetMap) |

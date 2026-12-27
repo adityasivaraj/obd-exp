@@ -49,6 +49,9 @@ final class Store {
             o.put("autoStart", p.getBoolean("autoStart", true));
             o.put("musicOnStart", p.getBoolean("musicOnStart", false));
             o.put("keepScreen", p.getBoolean("keepScreen", true));
+            o.put("home", p.getString("home", ""));
+            o.put("work", p.getString("work", ""));
+            o.put("speakSummary", p.getBoolean("speakSummary", true));
             o.put("dir", dir(ctx).getAbsolutePath());
         } catch (Exception ignored) {
         }

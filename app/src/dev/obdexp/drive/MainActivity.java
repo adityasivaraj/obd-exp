@@ -15,7 +15,13 @@ import android.database.Cursor;
 import android.graphics.Insets;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
+import android.app.SearchManager;
+import android.media.AudioAttributes;
 import android.media.AudioManager;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.speech.RecognizerIntent;
+import android.speech.tts.TextToSpeech;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -56,7 +62,11 @@ public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String ACTION_USB_PERMISSION = "dev.obdexp.drive.USB_PERMISSION";
     private static final String YT_MUSIC = "com.google.android.apps.youtube.music";
-    private static final int REQ_PERMS = 1, REQ_IMPORT = 2;
+    private static final int REQ_PERMS = 1, REQ_IMPORT = 2, REQ_VOICE = 3;
+    private static final String GOOGLE_APP = "com.google.android.googlequicksearchbox", GEMINI = "com.google.android.apps.bard";
+    private TextToSpeech tts;
+    private boolean ttsReady;
+    private String ttsPending;
 
     private WebView web;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -171,6 +181,7 @@ public class MainActivity extends Activity {
             unregisterReceiver(usbPerm);
         } catch (Exception ignored) {
         }
+        if (tts != null) tts.shutdown();
         web.destroy();
         super.onDestroy();
     }
@@ -333,9 +344,95 @@ public class MainActivity extends Activity {
         am.dispatchMediaKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0));
     }
 
+    private void playFromSearch(String q) {
+        Intent i = new Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).setPackage(YT_MUSIC)
+                .putExtra(SearchManager.QUERY, q).putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(i);
+        } catch (ActivityNotFoundException e) {
+            open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://music.youtube.com/search?q=" + Uri.encode(q))), null);
+        }
+    }
+
+    // ---------------------------------------------------------------- Google Maps, voice, Gemini, speech
+    /** Start an intent, preferring one app; returns false if nothing could open it. */
+    private boolean open(Intent i, String pkg) {
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (pkg != null) {
+            try {
+                startActivity(new Intent(i).setPackage(pkg));
+                return true;
+            } catch (ActivityNotFoundException ignored) {
+            }
+        }
+        try {
+            startActivity(i);
+            return true;
+        } catch (ActivityNotFoundException e) {
+            return false;
+        }
+    }
+
+    private void navigate(String dest) {
+        if (!open(new Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(dest) + "&mode=d")), MediaListener.MAPS))
+            open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=" + Uri.encode(dest))), null);
+    }
+
+    private void voice() {
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, "Navigate to…, play…, how am I doing?")
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        try {
+            startActivityForResult(i, REQ_VOICE);
+        } catch (ActivityNotFoundException e) {
+            event("toast", "No speech recognition on this phone.");
+        }
+    }
+
+    /** Gemini / the phone's assistant, listening. */
+    private void assistant() {
+        if (open(new Intent(Intent.ACTION_VOICE_COMMAND), GOOGLE_APP)) return;
+        if (open(new Intent(Intent.ACTION_ASSIST), GOOGLE_APP)) return;
+        Intent g = getPackageManager().getLaunchIntentForPackage(GEMINI);
+        if (g == null || !open(g, null)) event("toast", "Gemini isn't installed.");
+    }
+
+    /** Hand a question to Gemini; Google search if Gemini isn't there. */
+    private void askGemini(String text) {
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
+        if (getPackageManager().getLaunchIntentForPackage(GEMINI) != null && open(send, GEMINI)) return;
+        open(new Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, text), GOOGLE_APP);
+    }
+
+    private void speak(String text) {
+        if (tts == null) {
+            ttsPending = text;
+            tts = new TextToSpeech(this, st -> {
+                ttsReady = st == TextToSpeech.SUCCESS;
+                if (ttsReady) {
+                    tts.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+                    if (ttsPending != null) tts.speak(ttsPending, TextToSpeech.QUEUE_FLUSH, null, "obd");
+                }
+                ttsPending = null;
+            });
+        } else if (ttsReady) {
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "obd");
+        }
+    }
+
     // ---------------------------------------------------------------- import
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
+        if (req == REQ_VOICE) {
+            if (res == RESULT_OK && data != null) {
+                List<String> said = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (said != null && !said.isEmpty()) event("voice", said.get(0));
+            }
+            return;
+        }
         if (req != REQ_IMPORT || res != RESULT_OK || data == null) return;
         List<Uri> uris = new ArrayList<>();
         ClipData clip = data.getClipData();
@@ -464,11 +561,94 @@ public class MainActivity extends Activity {
             ui.post(MainActivity.this::openMusic);
         }
 
+        /** Direct control of the media session when notification access is on, else a media key. */
         @JavascriptInterface
         public void media(String action) {
-            int code = "next".equals(action) ? KeyEvent.KEYCODE_MEDIA_NEXT
-                    : "prev".equals(action) ? KeyEvent.KEYCODE_MEDIA_PREVIOUS : KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
-            ui.post(() -> mediaKey(code));
+            ui.post(() -> {
+                if (MediaListener.control(MainActivity.this, action, 0)) return;
+                mediaKey("next".equals(action) ? KeyEvent.KEYCODE_MEDIA_NEXT : "prev".equals(action) ? KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                        : "play".equals(action) ? KeyEvent.KEYCODE_MEDIA_PLAY : "pause".equals(action) ? KeyEvent.KEYCODE_MEDIA_PAUSE
+                        : KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+            });
+        }
+
+        @JavascriptInterface
+        public void seek(double ms) {
+            ui.post(() -> MediaListener.control(MainActivity.this, "seek", (long) ms));
+        }
+
+        @JavascriptInterface
+        public String nowPlaying() {
+            return MediaListener.nowPlaying(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public String nowPlayingArt() {
+            return MediaListener.art();
+        }
+
+        @JavascriptInterface
+        public String navInfo() {
+            return MediaListener.navInfo(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void openNotificationAccess() {
+            ui.post(() -> {
+                Intent i = Build.VERSION.SDK_INT >= 30
+                        ? new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                        new android.content.ComponentName(MainActivity.this, MediaListener.class).flattenToString())
+                        : new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+                if (!open(i, null)) open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), null);
+            });
+        }
+
+        @JavascriptInterface
+        public void playMusic(String query) {
+            ui.post(() -> playFromSearch(query));
+        }
+
+        @JavascriptInterface
+        public void navigate(String dest) {
+            ui.post(() -> MainActivity.this.navigate(dest));
+        }
+
+        @JavascriptInterface
+        public void mapsSearch(String q) {
+            ui.post(() -> open(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(q))), MediaListener.MAPS));
+        }
+
+        @JavascriptInterface
+        public void openMaps() {
+            ui.post(() -> {
+                Intent i = getPackageManager().getLaunchIntentForPackage(MediaListener.MAPS);
+                if (i == null || !open(i, null)) open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps")), null);
+            });
+        }
+
+        @JavascriptInterface
+        public void openUrl(String url) {
+            if (url.startsWith("https://")) ui.post(() -> open(new Intent(Intent.ACTION_VIEW, Uri.parse(url)), MediaListener.MAPS));
+        }
+
+        @JavascriptInterface
+        public void voice() {
+            ui.post(MainActivity.this::voice);
+        }
+
+        @JavascriptInterface
+        public void assistant() {
+            ui.post(MainActivity.this::assistant);
+        }
+
+        @JavascriptInterface
+        public void askGemini(String text) {
+            ui.post(() -> MainActivity.this.askGemini(text));
+        }
+
+        @JavascriptInterface
+        public void speak(String text) {
+            ui.post(() -> MainActivity.this.speak(text));
         }
 
         @JavascriptInterface
