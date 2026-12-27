@@ -71,14 +71,18 @@ public class MainActivity extends Activity {
     private static final String YT_MUSIC = "com.google.android.apps.youtube.music";
     private static final int REQ_PERMS = 1, REQ_IMPORT = 2, REQ_VOICE = 3;
     private static final String GOOGLE_APP = "com.google.android.googlequicksearchbox", GEMINI = "com.google.android.apps.bard";
-    private TextToSpeech tts;
-    private boolean ttsReady;
-    private String ttsPending;
+    private Speaker speaker;
 
     static volatile MainActivity live;
     private static final String ACTION_PIP = "dev.obdexp.drive.PIP";
     private static final int REQ_OTHER = 4;
     private boolean carMode;
+
+    /** How car mode shows next to Google Maps: "panel" (music panel + floating mic), "pip" (floating dashboard) or "split". */
+    private String carMaps() {
+        String m = Store.prefs(this).getString("carMaps", "panel");
+        return "panel".equals(m) && !NavPanel.possible(this) ? "pip" : m;   // the panel needs "Display over other apps"
+    }
     private String voiceTag = "";
     private WebView web;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -191,6 +195,7 @@ public class MainActivity extends Activity {
                 : on && "portrait".equals(o) ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         refreshPip();
         Car.driving(this, on);
+        if (!on) NavPanel.get(this).disarm();
     }
 
     private PictureInPictureParams pipParams() {
@@ -199,7 +204,7 @@ public class MainActivity extends Activity {
         acts.add(pipButton(playing ? R.drawable.ic_pause : R.drawable.ic_play, playing ? "Pause" : "Play", "toggle", 11));
         acts.add(pipButton(R.drawable.ic_next, "Next", "next", 12));
         PictureInPictureParams.Builder b = new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 11)).setActions(acts);
-        if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(carMode).setSeamlessResizeEnabled(true);
+        if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(carMode && "pip".equals(carMaps())).setSeamlessResizeEnabled(true);
         return b.build();
     }
 
@@ -227,7 +232,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (carMode && Build.VERSION.SDK_INT < 31) enterPip();
+        if (carMode && Build.VERSION.SDK_INT < 31 && "pip".equals(carMaps())) enterPip();
     }
 
     @Override
@@ -239,11 +244,33 @@ public class MainActivity extends Activity {
     /** Open another app from car mode: the dashboard floats over it (or sits beside it in split screen). */
     private boolean openOutside(Intent i, String pkg) {
         if (carMode) {
-            if ("split".equals(Store.prefs(this).getString("carMaps", "pip")))
-                i.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+            String m = carMaps();
+            if ("split".equals(m)) i.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+            else if ("panel".equals(m)) NavPanel.get(this).openedOutside();
             else enterPip();
         }
         return open(i, pkg);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        NavPanel.get(this).disarm();          // Drive Assist is on screen: no panel over it
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (carMode && "panel".equals(carMaps()) && !isChangingConfigurations()) NavPanel.get(this).arm();
+        refreshPip();
+    }
+
+    /** Something said into the floating mic over Maps. */
+    void voiceResult(String text) {
+        try {
+            event("voice", new JSONObject().put("tag", "").put("text", text));
+        } catch (Exception ignored) {
+        }
     }
 
     private void maybeFuelPrice(boolean force) {
@@ -288,6 +315,15 @@ public class MainActivity extends Activity {
             if (pageReady) js("app.openReport(" + JSONObject.quote(report) + ")");
             else pendingReport = report;
         }
+        if (i.getBooleanExtra("voice", false)) {
+            i.removeExtra("voice");
+            ui.postDelayed(() -> voice("", ""), pageReady ? 300 : 1500);
+        }
+        String said = i.getStringExtra("voiceText");
+        if (said != null) {
+            i.removeExtra("voiceText");
+            ui.postDelayed(() -> voiceResult(said), pageReady ? 0 : 1500);
+        }
         if (i.getBooleanExtra("car", false)) {
             i.removeExtra("car");
             Car.connected = true;
@@ -318,7 +354,8 @@ public class MainActivity extends Activity {
         }
         if (live == this) live = null;
         if (carMode) Car.driving(this, false);
-        if (tts != null) tts.shutdown();
+        NavPanel.get(this).disarm();
+        if (speaker != null) speaker.shutdown();
         web.destroy();
         super.onDestroy();
     }
@@ -332,7 +369,7 @@ public class MainActivity extends Activity {
     private void goBack() {
         web.evaluateJavascript("window.app ? app.back() : false", r -> {
             if ("true".equals(r)) return;
-            if (carMode) enterPip();
+            if (carMode && "pip".equals(carMaps())) enterPip();
             else moveTaskToBack(true);
         });
     }
@@ -488,6 +525,14 @@ public class MainActivity extends Activity {
         } catch (ActivityNotFoundException e) {
             open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://music.youtube.com/search?q=" + Uri.encode(q))), null);
         }
+        // said into the floating mic while navigating: YouTube Music comes to the front to start the song,
+        // so bring Google Maps back once it's playing
+        if (NavPanel.get(this).isArmed() && NavPanel.navigating(this)) {
+            ui.postDelayed(() -> {
+                Intent m = getPackageManager().getLaunchIntentForPackage(MediaListener.MAPS);
+                if (m != null) open(m, null);
+            }, 3500);
+        }
     }
 
     // ---------------------------------------------------------------- Google Maps, voice, Gemini, speech
@@ -542,28 +587,18 @@ public class MainActivity extends Activity {
         open(new Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, text), GOOGLE_APP);
     }
 
+    /** Waits for Google Maps to finish speaking, and lowers the music meanwhile (see Speaker). */
     private void speak(String text) {
-        if (tts == null) {
-            ttsPending = text;
-            tts = new TextToSpeech(this, st -> {
-                ttsReady = st == TextToSpeech.SUCCESS;
-                if (ttsReady) {
-                    tts.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
-                    if (ttsPending != null) tts.speak(ttsPending, TextToSpeech.QUEUE_FLUSH, null, "obd");
-                }
-                ttsPending = null;
-            });
-        } else if (ttsReady) {
-            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "obd");
-        }
+        if (speaker == null) speaker = new Speaker(this);
+        speaker.say(text);
     }
 
     String perms() {
         try {
             return new JSONObject().put("notif", MediaListener.granted(this)).put("dnd", Car.dndAllowed(this))
                     .put("overlay", Settings.canDrawOverlays(this)).put("phone", Phone.allowed(this)).put("bt", Car.btAllowed(this))
-                    .put("location", checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED).toString();
+                    .put("location", checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+                    .put("mic", checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED).toString();
         } catch (Exception e) {
             return "{}";
         }
@@ -579,6 +614,7 @@ public class MainActivity extends Activity {
                 requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_OTHER);
                 break;
             case "dnd": open(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS), null); break;
+            case "mic": requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_OTHER); break;
             case "overlay":
                 open(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())), null);
                 break;

@@ -16,7 +16,7 @@
   // ------------------------------------------------------------------ settings
   const DEFAULTS = { fuel: "E20", price: 103, currency: "₹", mass: 1350, autoStart: true, musicOnStart: false, keepScreen: true,
     speakSummary: true, home: "", work: "", dir: "", priceMode: "daily", priceCityFixed: "", priceCity: "", priceDate: "", priceHistory: "{}", priceStatus: "", priceStatusDate: "",
-    carBt: "", carBtName: "", carAutoOpen: true, carOnDrive: true, carOrientation: "auto", carMaps: "pip", dnd: true, announce: true,
+    carBt: "", carBtName: "", carAutoOpen: true, carOnDrive: true, carOrientation: "auto", carMaps: "panel", dnd: true, announce: true,
     autoReply: false, autoReplyText: "I'm driving right now, I'll reply when I stop." };
   const NATIVE_ONLY = ["dir", "priceCity", "priceDate", "priceHistory", "priceStatus", "priceStatusDate"];   // written by the app itself
   let S = Object.assign({}, DEFAULTS);
@@ -1085,6 +1085,11 @@
     $("#s-bt-sub").textContent = S.carBt ? `Car mode opens when the phone connects to ${S.carBtName || "it"}` :
       bt ? "Pick your car stereo from the paired Bluetooth devices" : "Allow Bluetooth to pick your car stereo";
     $("#s-ov-sub").textContent = perms.overlay || !N ? "" : "Needs \"Display over other apps\" below; without it you get a notification to tap";
+    $("#s-carMaps-sub").textContent = {
+      panel: perms.overlay || !N ? "Music controls along the bottom, a floating mic, Expand and Minimize" : "Needs \"Display over other apps\" below; until then the floating dashboard is used",
+      pip: "A small window with speed, km/L, the next turn and the song",
+      split: "Maps and Drive Assist side by side (Android's split screen)",
+    }[S.carMaps] || "";
     const P = [
       ["notif", "Notification access", "Song details, Google Maps' next turn, messages and calls", () => N.openNotificationAccess()],
       ["phone", "Phone and contacts", "Favourites, recent calls, \"call …\" and answering calls", () => N.requestPerms("phone")],
@@ -1092,6 +1097,7 @@
       ["dnd", "Do Not Disturb access", "Silencing other notifications in car mode", () => N.requestPerms("dnd")],
       ["overlay", "Display over other apps", "Opening car mode by itself when the car connects", () => N.requestPerms("overlay")],
       ["location", "Location", "The route map, and the fuel price for your city", () => N.requestPerms("location")],
+      ["mic", "Microphone", "The floating mic over Google Maps listens without leaving Maps", () => N.requestPerms("mic")],
     ];
     $("#s-perms").innerHTML = !N ? `<p class="small muted" style="margin:0">Only in the Android app.</p>` : P.map((p, i) => `<div class="perm"><div class="grow"><div>${p[1]}</div><div class="small muted">${p[2]}</div></div>
       ${perms[p[0]] ? `<span class="tag good">On</span>` : `<button class="btn primary small-btn" data-perm="${i}">Allow</button>`}</div>`).join("");
@@ -1115,7 +1121,7 @@
     saveSettings("carBt", "carBtName"); renderSettings();
   });
   $("#s-bt-allow").onclick = () => N && N.requestPerms("bt");
-  ["carOrientation", "carMaps"].forEach((k) => $("#s-" + k).addEventListener("change", (e) => { S[k] = e.target.value; saveSettings(k); if (carOn && N) N.carMode(true); }));
+  ["carOrientation", "carMaps"].forEach((k) => $("#s-" + k).addEventListener("change", (e) => { S[k] = e.target.value; saveSettings(k); if (carOn && N) N.carMode(true); renderSettings(); }));
   $("#s-priceMode").addEventListener("change", (e) => {
     S.priceMode = e.target.value; saveSettings("priceMode");
     if (N && S.priceMode !== "manual" && S.priceDate !== todayKey()) { priceAsked = true; $("#s-price-sub").textContent = "Updating…"; N.fuelPriceNow(); }

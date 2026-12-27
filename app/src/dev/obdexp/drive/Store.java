@@ -64,7 +64,7 @@ final class Store {
             o.put("carAutoOpen", p.getBoolean("carAutoOpen", true));
             o.put("carOnDrive", p.getBoolean("carOnDrive", true));
             o.put("carOrientation", p.getString("carOrientation", "auto"));
-            o.put("carMaps", p.getString("carMaps", "pip"));
+            o.put("carMaps", p.getString("carMaps", "panel"));
             o.put("dnd", p.getBoolean("dnd", true));
             o.put("announce", p.getBoolean("announce", true));
             o.put("autoReply", p.getBoolean("autoReply", false));

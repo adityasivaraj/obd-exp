@@ -50,9 +50,8 @@ connects to the car stereo over Bluetooth.
     coaching hint, trip average, fuel and cost; Google Maps' next turn (or "Where to?" by voice and quick
     buttons); and the now-playing card. A dock gives Phone, Messages, Maps, YouTube Music, the mic and Exit.
   - It shows over the lock screen and keeps the screen on.
-  - Opening Maps or YouTube Music from car mode shrinks the dashboard to a **floating window**
-    (picture-in-picture) with speed, km/L, the next turn and the song, plus play/pause and next buttons.
-    Settings can use **split screen** instead. Back or Home in car mode also shrinks it to the window.
+  - Opening Google Maps from car mode puts a **music panel** along the bottom of Maps and a **floating
+    mic** over it (see "While Google Maps is navigating" below).
   - **Calls:** an incoming call fills the screen with Answer and Decline; a bar with the caller, the
     timer and End stays on top during the call. The Phone panel has starred contacts and recent calls,
     and "Say a name".
@@ -108,16 +107,63 @@ First run on the phone:
 2. At the first Start, allow **location** ("While using the app") for the map, and **notifications**
    for the recording notification. Without location it still records, just without a map.
 3. On the music card, tap **Allow** and switch on notification access for Drive Assist. That gives the
-   song info and direct controls, and Google Maps' next turn. The app only reads the media sessions and
-   Maps' navigation notification; nothing is stored or sent. If Android says it's a "restricted
+   song info and direct controls, Google Maps' next turn, and chat messages and calls for car mode. The
+   app reads media sessions, Maps' navigation notification, chat message notifications and the call
+   notification. Messages are kept in memory only (the last 30, gone when the app closes) and nothing is
+   sent anywhere; a reply goes through the chat app's own reply button, only when you send one (or with
+   auto-reply switched on). If Android says it's a "restricted
    setting" (only after installing an APK from a file), go to Settings > Apps > Drive Assist > ⋮ >
    **Allow restricted settings** first.
 4. Optional: set Home and Work in Settings for "navigate home" and the quick buttons.
 5. For car mode, in Settings: pick the **car stereo** (allow "Nearby devices"), then go through the
-   **Permissions** card: phone and contacts (calls), Do Not Disturb access, and "Display over other apps"
-   (so car mode can open by itself when the car connects).
+   **Permissions** card: phone and contacts (calls), Do Not Disturb access, "Display over other apps"
+   (car mode opening by itself, and the music panel over Maps) and the microphone (the floating mic).
 6. Recommended: Settings > Apps > Drive Assist > Battery > **Unrestricted**, so Samsung never pauses a
    long recording.
+
+## While Google Maps is navigating
+**Recording carries on** in the background whatever is on screen; the notification shows it.
+
+From car mode (the Maps button, a "Where to?" button, or "navigate to …"), Maps opens full screen and Drive
+Assist adds two things on top of it. Settings > "While Google Maps is open" chooses this or the other two
+layouts below.
+
+**Music panel and mic** (the default):
+- A **panel along the bottom**: album art, song and artist, previous / play-pause / next, Maps' ETA (the
+  panel covers Maps' own ETA strip, so it shows it instead), and two buttons:
+  - **Expand:** back to the full car-mode dashboard.
+  - **Minimize:** the panel goes away so Maps has the whole screen; only the mic stays, with a small **▲**
+    under it to bring the panel back.
+- A **floating mic**: tap it and speak, without leaving Maps. It turns red while listening and shows what
+  it heard. It takes the same commands as the mic in the app ("play …", "next", "navigate to …", "call …",
+  "read my messages", "reply to …"; anything else goes to Gemini). Drag it anywhere; it remembers the spot.
+  It needs the **Microphone** permission (Settings > Permissions); without it, the mic opens Drive Assist's
+  usual voice screen.
+- In landscape the panel starts minimized; ▲ opens it, half the screen wide, in the bottom corner.
+- It appears whenever car mode is on and Drive Assist is in the background while Maps is navigating (or
+  right after Drive Assist opened Maps), and goes away when you come back to Drive Assist.
+- "Play …" opens YouTube Music to start the song; while navigating, Maps comes back to the front by itself
+  a few seconds later.
+- It needs "Display over other apps" (Settings > Permissions). Without it, the floating dashboard is used.
+
+**Floating dashboard:** the dashboard shrinks to a picture-in-picture window over Maps: speed, km/L right
+now (green, amber or red), the next turn and the song, with play/pause and next buttons. Tap the window,
+then its expand button, to get the full car mode back. The window is too small for car mode's
+Answer/Decline screen, so Android's own call pop-up appears.
+
+**Split screen:** Android's split screen, Maps and Drive Assist side by side. Android doesn't let apps
+resize or leave split screen, so use its divider for that.
+
+**Outside car mode,** Maps simply comes to the front. Back in Drive Assist, the Drive tab shows Maps' next
+turn, distance and ETA (read from Maps' notification).
+
+**Speech:** Maps speaks its own directions. Drive Assist waits until Maps (or the Google Assistant) has
+finished before it speaks, lowers the music while it talks, and if Maps starts an instruction in the
+middle of a sentence, it stops and says that sentence again afterwards.
+
+**Calls and messages:** new messages are read aloud as usual; their banner and Reply button are in the
+full car mode (Expand), or reply with the floating mic ("reply to …"). For calls, Android's own call
+pop-up appears over Maps; "answer" and "hang up" work from the floating mic.
 
 ## Power: phone charging while the vLinker is plugged in
 The vLinker uses the phone's only USB-C port, so the phone doesn't charge, and car mode with GPS, Maps and
@@ -171,7 +217,9 @@ The thresholds and reference curve are at the top of `assets/analysis.js`.
 | `src/.../Elm.java`, `Obd.java` | ELM327 protocol and PID table (read-only allowlist: 01 03 06 07 09 0A 22) |
 | `src/.../DriveService.java` | Foreground service that records OBD + GPS to CSV and computes live trip numbers |
 | `src/.../HealthCheck.java` | `info` + `mode06` |
-| `src/.../MainActivity.java` | WebView host, permissions, USB permission, import, Maps / music / voice / Gemini intents, speech, car mode and the floating window |
+| `src/.../MainActivity.java` | WebView host, permissions, USB permission, import, Maps / music / voice / Gemini intents, car mode and the floating dashboard |
+| `src/.../NavPanel.java`, `VoiceActivity.java` | The music panel and floating mic over Google Maps |
+| `src/.../Speaker.java` | Speech that waits for Maps to finish and lowers the music |
 | `src/.../MediaListener.java` | Notification access: media sessions, Google Maps' next turn, chat messages and replies, calls |
 | `src/.../Car.java` | Car stereo Bluetooth connect/disconnect, and the driving Do Not Disturb rule |
 | `src/.../Phone.java` | Contacts, favourites, recent calls, placing and answering calls |
