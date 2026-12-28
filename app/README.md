@@ -11,7 +11,7 @@ connects to the car stereo over Bluetooth.
 
 ## What it does
 - **Drive tab:** one Start button, or it starts by itself when you plug in the adapter. While driving it
-  shows speed, current and trip km/L, fuel used and cost, RPM, coolant, pedal and coasting distance, a
+  shows speed, current and trip km/L, fuel used and cost (hidden as "₹ ···" until tapped), RPM, coolant, pedal and coasting distance, a
   live map, and coaching hints ("Easy on the pedal", "Coasting: no fuel", "Stopped for 2 min: switch
   off…"). Recording continues with the screen off or another app in front. It stops and saves by itself
   when the engine is switched off, or from the notification's **Stop** button. If the adapter drops out
@@ -36,7 +36,7 @@ connects to the car stereo over Bluetooth.
   | "play \<song / artist / playlist\>" | Plays it on YouTube Music |
   | "pause", "next", "previous" | Controls the music |
   | "start the drive", "stop the drive" | Starts or stops recording |
-  | "how am I doing?" | Speaks the trip so far: distance, km/L, fuel and cost |
+  | "how am I doing?" | Speaks the trip so far: distance, km/L and fuel used (never the cost) |
   | "call Amma", "call 98450 12345" | Finds the contact and calls after a 3-second countdown you can cancel |
   | "answer", "decline", "hang up" | Answers, declines or ends a call |
   | "read my messages" | Reads new messages aloud and marks them read |
@@ -67,6 +67,8 @@ connects to the car stereo over Bluetooth.
     drive also opens it (Settings). When the drive ends, car mode closes and the report opens; when the
     stereo disconnects and nothing is recording, car mode closes.
 - **Trips tab:** every drive with distance, time, km/L, cost and a 0–100 score, plus totals.
+- **Money stays hidden:** every amount spent (live, car mode, reports, trips, tips) shows as "₹ ···".
+  Tap one to show all of them for 10 seconds; tap again to hide them sooner.
 - **Drive report:**
   - The route on a map, coloured green (efficient), amber (average) or red (inefficient). Hard
     acceleration, hard braking, long idles, high revs and fast cruising are marked on it.
@@ -171,10 +173,13 @@ music drains it. A USB-C hub with **USB-PD pass-through** fixes that: it has a U
 USB-C PD car charger, 20 W or more) and a USB-A data port for the vLinker, and the phone charges while it
 talks to the adapter. Plain "Y" splitter cables without PD usually give either charging or data, not
 both. Some hubs briefly drop the USB devices when the charger is plugged in or out; the app waits up to a
-minute for the adapter to come back, so the drive continues.
+minute for the adapter to come back, so the drive continues. Tested: an Insignia NS-PU378CHM hub works
+(USB-C PD in, vLinker on its USB-A port).
 
 ## Files
-Drives are saved in **Documents/OBD** on the phone as `obd-<date>-<time>.csv`. They have the same columns
+Drives are saved in **Documents/OBD** on the phone as `obd-<date>-<time>.csv`, with
+`obd-<date>-<time>-events.txt` beside each one: a short log of moments the car didn't answer, what the
+adapter replied, and any USB drop-outs and reconnects. They have the same columns
 as `obd_logger.py` plus `LAT, LON, GPS_ALT, GPS_SPEED, GPS_ACC`, so the PC tools and the existing
 `adb pull` command keep working. Android keeps each app's files in that folder separate: the app
 doesn't see files the Termux buttons saved there. To analyse those, use **Import** on the Trips tab

@@ -265,12 +265,14 @@ public class DriveService extends Service {
 
             out = new File(Store.dir(this), "obd-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".csv");
             w = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(out), StandardCharsets.UTF_8));
+            openEvents(new File(out.getParentFile(), out.getName().replace(".csv", "-events.txt")));
             StringBuilder head = new StringBuilder("timestamp,t(s)");
             for (int id : pids) head.append(',').append(Obd.BY_ID.get(id).column());
             for (String c : GPS_COLS) head.append(',').append(c);
             w.write(head.append('\n').toString());
 
             SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", Locale.US);
+            long pauseSince = 0;
             boolean priceTried = false, fixedCity = !FuelPrice.fixedCity(this).isEmpty();
             long t0 = System.currentTimeMillis(), lastReply = t0, lastNote = 0, prevT = 0, engineOffSince = 0;
             boolean engineSeen = false;
@@ -289,8 +291,12 @@ public class DriveService extends Service {
                     raw = Obd.poll(elm, cycle, batch);
                 } catch (IOException e) {
                     // unplugged, or a USB splitter re-connected when a charger was plugged in: wait for it
+                    long lost = System.currentTimeMillis();
+                    event(t0, "USB link lost: " + e.getMessage() + " (last: " + elm.lastCmd + " -> " + elm.lastReply + ")");
                     elm.close();
                     elm = waitForAdapter(usb);
+                    event(t0, elm == null ? "adapter did not come back within a minute; drive ended"
+                            : String.format(Locale.US, "adapter back after %.1f s", (System.currentTimeMillis() - lost) / 1000.0));
                     if (elm == null) {
                         end = "Adapter disconnected. Drive saved.";
                         break;
@@ -301,12 +307,20 @@ public class DriveService extends Service {
                 }
                 long now = System.currentTimeMillis();
                 if (raw.isEmpty()) {
+                    if (pauseSince == 0) {
+                        pauseSince = now;
+                        event(t0, "no answer from the car: " + elm.lastCmd + " -> " + elm.lastReply);
+                    }
                     if (now - lastReply > 12000) {
                         end = "The car stopped answering (ignition off?). Drive saved.";
                         break;
                     }
                     Elm.sleep(200);
                     continue;
+                }
+                if (pauseSince != 0) {
+                    event(t0, String.format(Locale.US, "answers back after %.1f s", (now - pauseSince) / 1000.0));
+                    pauseSince = 0;
                 }
                 lastReply = now;
                 StringBuilder row = new StringBuilder(iso.format(new Date(now))).append(',').append(num((now - t0) / 1000.0));
@@ -400,6 +414,7 @@ public class DriveService extends Service {
         } finally {
             if (w != null) try {
                 w.close();
+                closeEvents();
             } catch (IOException ignored) {
             }
             if (elm != null) elm.close();
@@ -421,6 +436,36 @@ public class DriveService extends Service {
             worker = null;
             stopSelf();
         }
+    }
+
+    // ---------------------------------------------------------------- event log next to each drive
+    // obd-<time>-events.txt: adapter pauses, what it answered, USB drop-outs and reconnects
+    private BufferedWriter events;
+
+    private void openEvents(File f) {
+        try {
+            events = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(f), StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            events = null;
+        }
+    }
+
+    private void event(long t0, String text) {
+        if (events == null) return;
+        try {
+            events.write(String.format(Locale.US, "%s  t=%.1f s  %s%n",
+                    new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()), (System.currentTimeMillis() - t0) / 1000.0, text));
+            events.flush();
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void closeEvents() {
+        try {
+            if (events != null) events.close();
+        } catch (IOException ignored) {
+        }
+        events = null;
     }
 
     private Elm waitForAdapter(UsbManager usb) {

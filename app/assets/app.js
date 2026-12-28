@@ -54,6 +54,23 @@
   const fClock = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const fDay = (ms) => new Date(ms).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
   const fMoney = (x) => (S.price > 0 && x != null ? `${S.currency}${x < 10 ? x.toFixed(1) : Math.round(x)}` : "");
+  // Money spent stays hidden until tapped; one tap shows every amount on screen for 10 seconds.
+  let moneyUntil = 0, moneyTimer = null;
+  const moneyShown = () => Date.now() < moneyUntil;
+  const money = (x) => {
+    const v = fMoney(x);
+    if (!v) return "";
+    return `<span class="money${moneyShown() ? " on" : ""}" data-v="${esc(v)}" role="button" aria-label="Tap to show the amount">${moneyShown() ? esc(v) : esc(S.currency) + " ···"}</span>`;
+  };
+  function showMoney(on) {
+    moneyUntil = on ? Date.now() + 10000 : 0;
+    $$(".money").forEach((el) => { el.classList.toggle("on", on); el.textContent = on ? el.dataset.v : `${S.currency} ···`; });
+    clearTimeout(moneyTimer);
+    if (on) moneyTimer = setTimeout(() => showMoney(false), 10000);
+  }
+  // pointerdown, because the live numbers are redrawn every second; the click is swallowed so cards don't open
+  document.addEventListener("pointerdown", (e) => { if (e.target.closest && e.target.closest(".money")) showMoney(!moneyShown()); }, true);
+  document.addEventListener("click", (e) => { if (e.target.closest && e.target.closest(".money")) { e.stopPropagation(); e.preventDefault(); } }, true);
   const fMl = (ml) => (ml >= 1000 ? `${(ml / 1000).toFixed(2)} L` : `${Math.round(ml)} mL`);
   const ratingOf = (score) => (score == null ? "none" : score >= 75 ? "good" : score >= 55 ? "fair" : "poor");
   const RATING_TEXT = { good: "Efficient", fair: "Average", poor: "Inefficient" };
@@ -166,7 +183,7 @@
       $("#l-km").textContent = fKm(s.km || 0);
       $("#l-kmpl").textContent = s.kmpl ? `${f1(s.kmpl)} km/L` : "–";
       $("#l-fuel").textContent = fMl((s.fuelL || 0) * 1000);
-      $("#l-cost").textContent = fMoney((s.fuelL || 0) * S.price) || "–";
+      $("#l-cost").innerHTML = money((s.fuelL || 0) * S.price) || "–";
       $("#l-rpm").textContent = f0(v.RPM);
       $("#l-ect").textContent = v.ECT != null ? `${f0(v.ECT)} °C` : "–";
       $("#l-pedal").textContent = s.pedal != null ? `${f0(s.pedal)}%` : "–";
@@ -367,7 +384,7 @@
       const m = Math.round(s.elapsed / 60);
       return `So far ${spokenKm(s.km)} in ${m} minute${m === 1 ? "" : "s"}` +
         (s.kmpl ? `, at ${(+s.kmpl).toFixed(1)} kilometres per litre` : "") +
-        `. Fuel used ${Math.round((s.fuelL || 0) * 1000)} millilitres` + (S.price > 0 ? `, about ${Math.round((s.fuelL || 0) * S.price)} rupees.` : ".");
+        `. Fuel used ${Math.round((s.fuelL || 0) * 1000)} millilitres.`;
     }
     const last = store.get("lastDrive"), sum = last && summaryFor(last);
     return sum ? `Your last drive was ${spokenKm(sum.km)} at ${sum.kmpl ? sum.kmpl.toFixed(1) : "unknown"} kilometres per litre, score ${sum.score}.` : "No drive is being recorded.";
@@ -457,7 +474,7 @@
       const s = store.get(sumKey(d));
       const when = (s && s.start) || nameTime(d.name) || d.mtime;
       if (s && !s.error) { tk += s.km; tl += s.fuelL; tc += s.cost || 0; nd++; }
-      const sub = !s ? "Analysing…" : s.error ? esc(s.error) : `${fKm(s.km)} · ${fDur(s.durS)} · ${s.kmpl ? f1(s.kmpl) + " km/L" : "–"}${s.cost ? " · " + fMoney(s.cost) : ""}${s.gps ? "" : " · no GPS"}`;
+      const sub = !s ? "Analysing…" : s.error ? esc(s.error) : `${fKm(s.km)} · ${fDur(s.durS)} · ${s.kmpl ? f1(s.kmpl) + " km/L" : "–"}${s.cost ? " · " + money(s.cost) : ""}${s.gps ? "" : " · no GPS"}`;
       return `<div class="card trip" data-name="${esc(d.name)}" role="button">
         <div class="score ${s && !s.error ? ratingOf(s.score) : "none"}">${s && !s.error ? s.score : s ? "!" : "…"}</div>
         <div class="grow"><div class="when">${esc(fDay(when))}, ${esc(fClock(when))}</div><div class="small muted">${sub}</div></div>
@@ -468,7 +485,7 @@
         <div class="stat"><span>${nd} drive${nd > 1 ? "s" : ""}</span><b>${fKm(tk)}</b></div>
         <div class="stat"><span>Fuel</span><b>${f1(tl)} L</b></div>
         <div class="stat"><span>Average</span><b>${tl > 0 ? f1(tk / tl) : "–"} km/L</b></div></div>
-        ${tc > 0 ? `<div class="small muted" style="margin-top:8px">Fuel cost about ${fMoney(tc)} in total.</div>` : ""}</div>` : "";
+        ${tc > 0 ? `<div class="small muted" style="margin-top:8px">Fuel cost about ${money(tc)} in total.</div>` : ""}</div>` : "";
     if (!fromSummarizer) summarizeMissing(list);
   }
 
@@ -575,7 +592,7 @@
           <div class="stat"><span>Distance</span><b>${fKm(r.km)}</b></div>
           <div class="stat"><span>Time</span><b>${fDur(r.durS)}</b></div>
           <div class="stat"><span>Fuel used</span><b>${r.fuelL < 1 ? fMl(r.fuelL * 1000) : f1(r.fuelL) + " L"}</b></div>
-          <div class="stat"><span>Cost</span><b>${fMoney(r.cost) || "–"}</b></div>
+          <div class="stat"><span>Cost</span><b>${money(r.cost) || "–"}</b></div>
           <div class="stat"><span>Avg moving speed</span><b>${f0(r.movingSpeed)} km/h</b></div>
           <div class="stat"><span>Top speed</span><b>${f0(r.vmax)} km/h</b></div>
           <div class="stat"><span>Standing still</span><b>${fDur(r.idleS)}</b></div>
@@ -601,7 +618,7 @@
       ${best.length ? `<div class="card"><h2>Best stretches</h2>${best.map((s) => stretchCard(s, false)).join("")}</div>` : ""}
 
       <div class="card"><h2>How to improve</h2>
-        ${r.tips.length ? r.tips.map((t) => `<div class="tip"><div class="row between"><b>${esc(t.title)}</b>${t.wasteMl >= 1 ? `<span class="save small">save ~${fMl(t.wasteMl)}${t.cost >= 0.5 ? " · " + fMoney(t.cost) : ""}</span>` : ""}</div>
+        ${r.tips.length ? r.tips.map((t) => `<div class="tip"><div class="row between"><b>${esc(t.title)}</b>${t.wasteMl >= 1 ? `<span class="save small">save ~${fMl(t.wasteMl)}${t.cost >= 0.5 ? " · " + money(t.cost) : ""}</span>` : ""}</div>
           <div class="small" style="margin-top:4px">${esc(t.text)}</div></div>`).join("") : `<p class="muted" style="margin:0">Smooth drive: no harsh acceleration, hard braking or long idling found.</p>`}
         ${totalWaste >= 5 ? `<p class="small muted" style="margin-bottom:0">Together about ${fMl(totalWaste)} on this drive (${Math.round(totalWaste / (r.fuelL * 1000) * 100)}% of the fuel used).</p>` : ""}
       </div>
@@ -871,7 +888,7 @@
       if (c && ce.dataset.t !== c[1]) { ce.dataset.t = c[1]; ce.innerHTML = `${c[0] === "good" ? ICON_SVG.good : ICON_SVG.warn}<span>${esc(c[1])}</span>`; }
       $("#cd-avg").textContent = s.kmpl ? `${f1(s.kmpl)} km/L` : "–";
       $("#cd-fuel").textContent = fMl((s.fuelL || 0) * 1000);
-      $("#cd-cost").textContent = fMoney((s.fuelL || 0) * S.price) || "–";
+      $("#cd-cost").innerHTML = money((s.fuelL || 0) * S.price) || "–";
     } else {
       const busy = s.state === "connecting" || s.state === "stopping" || (Date.now() - startClicked < 2500 && s.state !== "error");
       $("#cd-start").classList.toggle("hidden", busy);

@@ -276,3 +276,7 @@ body.pip #pip { display: block !important; }
 .field input.text-in { width: auto; text-align: left; }
 body:has(#v-car:not(.hidden)) #toast { bottom: 84px; }
 @media (orientation: landscape) { body:has(#v-car:not(.hidden)) #toast { bottom: 16px; left: 92px; } }
+
+/* money spent: hidden until tapped, then shown for 10 s */
+.money { display: inline-block; padding: 0 8px; border-radius: 8px; background: var(--card2); color: var(--muted); cursor: pointer; letter-spacing: .04em; }
+.money.on { background: none; color: inherit; padding: 0; letter-spacing: 0; }

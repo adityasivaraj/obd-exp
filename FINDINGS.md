@@ -25,11 +25,13 @@ compared with its base map. "Warm" means coolant at 80 °C or more (85 °C in th
 | F9 | Gearbox clutches open in Park, no clutch faults | Confirmed | 2026-12-20 |
 | F10 | Gearbox ID scan not done yet | Open | 2026-12-27 |
 | F11 | The phone logs about 1.8× faster than the PC | Confirmed | 2026-12-27 |
+| F12 | Warm idle trim higher after short cold drives (20–26%) | Open | 2026-12-28 |
+| F13 | USB-C hub works: data and charging together; short 3.7 s logging gaps | Open | 2026-12-28 |
 
 ## Details
 
 ### F1. Engine computer adds about 11–13% fuel (Confirmed)
-- Warm cruise (≥ 40 km/h): LTFT1 12.6–13.9% in every drive from Dec 22 to Dec 27; total trim 12.6–15.8%.
+- Warm cruise (≥ 40 km/h): LTFT1 12.5–13.9% in every drive from Dec 22 to Dec 28; total trim 12.6–15.8%.
 - Warm idle varies more: total trim 5.8–14.9%.
 - FORScan on Dec 20 (hot idle only): LTFT1 7.3%, STFT1 −1.3%.
 - Stable: not getting worse. No fault code for it.
@@ -120,6 +122,27 @@ The slightly higher value below 2 g/s could be a very small leak, but it isn't t
 - Same values logged: 4.7–4.9 rows a second on the phone over USB, 2.6–2.7 on the PC.
 - The adapter is a vLinker FS (USB 0403:6015, ELM327 v2.3) at 115200 baud.
 
+### F12. Warm idle trim higher after short cold drives (Open)
+- Total trim at warm idle (MAF under 4 g/s): 25.7% on the Dec 28 morning drive (38 readings) and
+  19.6% that evening (65 readings), against 12.9% on Dec 27 and 5.8–14.9% before.
+- Both drives started cold (27 °C and 36 °C coolant) and were short, so there were few warm idle
+  readings, all soon after warm-up. Warm cruise trim stayed normal (F1), so this is idle only.
+- Single LTFT1 spikes to 38–44% appear in both logs (64.8% on Dec 27). They are one-reading glitches,
+  not real changes.
+- A higher idle trim is what a small vacuum leak would show (F2). Watch it: if warm idle trim stays
+  above about 20% on a longer drive, check the intake hoses and the PCV valve.
+- Evidence: `logs/obd-20261228-094428.csv`, `logs/obd-20261228-191058.csv`.
+
+### F13. USB-C hub works, with short logging gaps (Open)
+- Hub: Insignia NS-PU378CHM (USB-C PD in, USB-A to the vLinker). Both Dec 28 drives recorded the
+  whole way with no reconnects, at about 4.4 rows a second (median 0.21 s between rows).
+- New: gaps of 3.7–3.9 s with no rows: 4 in the morning drive (one of 8.8 s at t=239 s) and 8 in the
+  evening. The Dec 27 drives without the hub had none. Rows after a gap are sometimes incomplete.
+- Not yet known whether the adapter or car stopped answering, or the hub delayed USB traffic. From
+  version 1.0.261228.2101, each drive also writes `obd-<time>-events.txt` next to the CSV, with what
+  the adapter answered at each gap and any USB drop-outs. Check it after the next drive.
+- The gaps lose about 1% of the readings, so the analysis isn't affected.
+
 ## Drives
 
 | Log | Device | Distance | Time | Coolant | Warm cruise LTFT / total | Notes |
@@ -134,7 +157,12 @@ The slightly higher value below 2 g/s could be a very small leak, but it isn't t
 | `obd-20261227-142114` | Phone | 3.0 km | 7 min | 61→91 °C | 12.6 / 12.6% | first phone log |
 | `obd-20261227-145535` | Phone | 4.2 km | 10 min | 72→98 °C | 12.7 / 13.4% | |
 | `obd-20261227-150838` | Phone | 0.7 km | 3 min | 96→99 °C | (no cruise) | |
+| `obd-20261228-094428` | Phone, hub | 1.6 km | 7 min | 27→81 °C | (no cruise) | cold start; 6.5 km/L |
+| `obd-20261228-191058` | Phone, hub | 2.7 km | 8 min | 36→90 °C | 12.5 / 14.6% | 9.5 km/L |
 
 ## History
 - 2026-12-27: File started. F1, F9 from the Dec 20–25 logs; the rest from the first phone drives
   (Dec 27). The mode06 report now labels untested rows "not run" or "no range" instead of PASS/FAIL.
+- 2026-12-28: Added the two Dec 28 phone drives (first with the USB-C hub). F1 range widened to
+  12.5% (still stable). New F12 (warm idle trim after short cold drives) and F13 (hub works; short
+  logging gaps, event log added to find out why).

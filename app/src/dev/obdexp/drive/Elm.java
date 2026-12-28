@@ -53,7 +53,12 @@ final class Elm {
     }
 
     /** Send one line and wait for the '>' prompt. */
+    /** The last command and what the adapter answered, for the drive's event log. */
+    volatile String lastCmd = "", lastReply = "";
+
     String raw(String cmd, int timeoutMs) throws IOException {
+        lastCmd = cmd;
+        lastReply = "(no reply)";
         link.purge();
         link.write((cmd + "\r").getBytes(StandardCharsets.US_ASCII));
         StringBuilder sb = new StringBuilder();
@@ -66,7 +71,9 @@ final class Elm {
                 if (sb.indexOf(">") >= 0) break;
             }
         }
-        return sb.toString().replace(">", "");
+        String r = sb.toString().replace(">", "");
+        lastReply = r.trim().isEmpty() ? "(no reply in " + timeoutMs + " ms)" : r.trim().replaceAll("\\s+", " ");
+        return r;
     }
 
     List<String> lines(String cmd, int timeoutMs) throws IOException {
