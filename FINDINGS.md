@@ -25,8 +25,9 @@ compared with its base map. "Warm" means coolant at 80 °C or more (85 °C in th
 | F9 | Gearbox clutches open in Park, no clutch faults | Confirmed | 2026-12-20 |
 | F10 | Gearbox ID scan not done yet | Open | 2026-12-27 |
 | F11 | The phone logs about 1.8× faster than the PC | Confirmed | 2026-12-27 |
-| F12 | Warm idle trim higher after short cold drives (20–26%) | Open | 2026-12-28 |
-| F13 | USB-C hub works: data and charging together; short 3.7 s logging gaps | Open | 2026-12-28 |
+| F12 | Warm idle trim rising: about 18% since Dec 28, 10–15% before | Open | 2026-12-28 |
+| F13 | Through the hub, one USB request fails every 10–60 s; the adapter stays connected | Likely | 2026-12-29 |
+| F14 | Climbing in a high gear makes the engine run rich, but costs little fuel so far | Likely | 2026-12-30 |
 
 ## Details
 
@@ -122,26 +123,50 @@ The slightly higher value below 2 g/s could be a very small leak, but it isn't t
 - Same values logged: 4.7–4.9 rows a second on the phone over USB, 2.6–2.7 on the PC.
 - The adapter is a vLinker FS (USB 0403:6015, ELM327 v2.3) at 115200 baud.
 
-### F12. Warm idle trim higher after short cold drives (Open)
-- Total trim at warm idle (MAF under 4 g/s): 25.7% on the Dec 28 morning drive (38 readings) and
-  19.6% that evening (65 readings), against 12.9% on Dec 27 and 5.8–14.9% before.
-- Both drives started cold (27 °C and 36 °C coolant) and were short, so there were few warm idle
-  readings, all soon after warm-up. Warm cruise trim stayed normal (F1), so this is idle only.
+### F12. Warm idle trim rising (Open)
+Warm idle = coolant 75 °C or more, stopped, MAF under 4 g/s:
+
+| Drives | LTFT1 median | Total trim (mean) |
+|---|---|---|
+| Dec 22–27 (8 drives) | 7.0–18.0% | 5.8–16.0% |
+| Dec 28 morning / evening | 21.1 / 22.3% | 19.4 / 17.9% |
+| Dec 29 morning / evening | 24.2 / 18.8% | 18.4 / 17.3% |
+
+- Four drives in a row at about 18%. All were short cold starts, so each had only 40–200 warm
+  idle readings. Warm cruise trim is unchanged (F1), so this is idle only.
 - Single LTFT1 spikes to 38–44% appear in both logs (64.8% on Dec 27). They are one-reading glitches,
   not real changes.
 - A higher idle trim is what a small vacuum leak would show (F2). Watch it: if warm idle trim stays
   above about 20% on a longer drive, check the intake hoses and the PCV valve.
 - Evidence: `logs/obd-20261228-094428.csv`, `logs/obd-20261228-191058.csv`.
 
-### F13. USB-C hub works, with short logging gaps (Open)
+### F13. A USB request fails now and then through the hub (Likely)
 - Hub: Insignia NS-PU378CHM (USB-C PD in, USB-A to the vLinker). Both Dec 28 drives recorded the
   whole way with no reconnects, at about 4.4 rows a second (median 0.21 s between rows).
 - New: gaps of 3.7–3.9 s with no rows: 4 in the morning drive (one of 8.8 s at t=239 s) and 8 in the
   evening. The Dec 27 drives without the hub had none. Rows after a gap are sometimes incomplete.
-- Not yet known whether the adapter or car stopped answering, or the hub delayed USB traffic. From
-  version 1.0.261228.2101, each drive also writes `obd-<time>-events.txt` next to the CSV, with what
-  the adapter answered at each gap and any USB drop-outs. Check it after the next drive.
-- The gaps lose about 1% of the readings, so the analysis isn't affected.
+- From the Dec 29 event logs: 11 times on the morning drive and 21 in the evening, every 10–60 s,
+  the small "clear input buffer" request the app sends before each command failed at once. The app
+  took that as an unplug and reconnected, costing 3.4 s each time.
+- The adapter did not actually leave USB: the app reconnected to the same device without a new
+  permission, and MiXplorer only asks at the first connection, not after each gap. So it's that one
+  request failing, not a disconnect. Not seen without the hub (Dec 27).
+- Fixed in version 1.0.261230.0817: the request is retried once, and if it fails again the waiting
+  input is read and discarded instead, with no reconnect. Each workaround is noted in the event log.
+- (Corrected 2026-12-30: first written as the hub re-attaching the adapter.)
+- One reply right after a reconnect was garbled: MAF 594 g/s at idle (Dec 29 evening, t=544 s). The
+  report counted it as about 110 mL of fuel, giving 6.2 km/L where the live numbers showed ~8.9.
+- Fixed in version 1.0.261230.0755: garbled or incomplete replies are dropped, impossible values
+  are ignored (also when re-analysing old logs), and a real reconnect takes about 1 s instead of 3.4 s.
+
+### F14. Climbing in a high gear makes the engine run rich (Likely)
+- Warm, at 70% load or more, the engine computer asks for a rich mixture (commanded lambda down to
+  0.91–0.93). In all logs from Dec 21–29: 138 s of this, at about 1,700 rpm and 34 km/h, which is a
+  high gear with a heavy pedal, as on a slope before the gearbox downshifts.
+- That used 213 g of fuel, of which the rich part (about 7%) is roughly 15 g, about 20 mL: 0.4% of
+  all fuel logged. The routes so far have few real climbs, so steeper slopes may cost more.
+- Tip: move the lever to S at the start of a climb, or give one firm press of the pedal so the
+  gearbox downshifts early, then ease off. Avoid slowly pressing deeper and deeper in a high gear.
 
 ## Drives
 
@@ -159,6 +184,8 @@ The slightly higher value below 2 g/s could be a very small leak, but it isn't t
 | `obd-20261227-150838` | Phone | 0.7 km | 3 min | 96→99 °C | (no cruise) | |
 | `obd-20261228-094428` | Phone, hub | 1.6 km | 7 min | 27→81 °C | (no cruise) | cold start; 6.5 km/L |
 | `obd-20261228-191058` | Phone, hub | 2.7 km | 8 min | 36→90 °C | 12.5 / 14.6% | 9.5 km/L |
+| `obd-20261229-095022` | Phone, hub | 1.5 km | 6 min | 29→77 °C | (no cruise) | 7.8 km/L; 11 USB request failures |
+| `obd-20261229-191430` | Phone, hub | 2.5 km | 9 min | 33→90 °C | 12.5 / 14.9% | 8.8 km/L; 21 USB request failures |
 
 ## History
 - 2026-12-27: File started. F1, F9 from the Dec 20–25 logs; the rest from the first phone drives
@@ -166,3 +193,9 @@ The slightly higher value below 2 g/s could be a very small leak, but it isn't t
 - 2026-12-28: Added the two Dec 28 phone drives (first with the USB-C hub). F1 range widened to
   12.5% (still stable). New F12 (warm idle trim after short cold drives) and F13 (hub works; short
   logging gaps, event log added to find out why).
+- 2026-12-30: Added the Dec 29 drives. F13 cause found (USB re-attaches, from the new event log);
+  now Confirmed, with the garbled-reading fix. F12 recomputed the same way for every drive and
+  retitled: four drives in a row near 18%.
+- 2026-12-30: F13 corrected: the adapter stays connected; one USB request fails (the user noticed
+  MiXplorer only asks once). Now Likely, with a workaround in the app. New F14 (rich mixture when
+  climbing in a high gear).

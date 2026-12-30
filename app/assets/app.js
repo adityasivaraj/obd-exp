@@ -15,7 +15,7 @@
 
   // ------------------------------------------------------------------ settings
   const DEFAULTS = { fuel: "E20", price: 103, currency: "₹", mass: 1350, autoStart: true, musicOnStart: false, keepScreen: true,
-    speakSummary: true, home: "", work: "", dir: "", priceMode: "daily", priceCityFixed: "", priceCity: "", priceDate: "", priceHistory: "{}", priceStatus: "", priceStatusDate: "",
+    speakSummary: true, slopeHint: true, home: "", work: "", dir: "", priceMode: "daily", priceCityFixed: "", priceCity: "", priceDate: "", priceHistory: "{}", priceStatus: "", priceStatusDate: "",
     carBt: "", carBtName: "", carAutoOpen: true, carOnDrive: true, carOrientation: "auto", carMaps: "panel", dnd: true, announce: true,
     autoReply: false, autoReplyText: "I'm driving right now, I'll reply when I stop." };
   const NATIVE_ONLY = ["dir", "priceCity", "priceDate", "priceHistory", "priceStatus", "priceStatusDate"];   // written by the app itself
@@ -107,6 +107,7 @@
   function coach(s) {
     const v = s.v || {}, spd = v.SPEED || 0;
     if (v.ECT != null && v.ECT < 60 && spd > 3) return ["info", "Engine still warming up: drive gently for the first few minutes."];
+    if (s.climb) return ["warn", "Climbing in a high gear: move the lever to S (or press firmly once so it shifts down). Back to D at the top."];
     if (s.pedal != null && s.pedal > 55 && spd > 2) return ["bad", "Easy on the pedal: hard acceleration costs the most fuel."];
     if (v.RPM > 3000) return ["warn", "High revs. Ease off so the gearbox shifts up."];
     if (spd > 92) return ["warn", "Above 90 km/h, air drag rises steeply. 80–90 is the sweet spot."];
@@ -432,7 +433,7 @@
     if (!r.ok) throw new Error("Could not read " + name);
     return r.text();
   }
-  const sumKey = (d) => `sum3:${d.name}:${d.size}:${optKey(d.name)}`;
+  const sumKey = (d) => `sum4:${d.name}:${d.size}:${optKey(d.name)}`;
   function summaryFor(name) {
     const d = listDrives().find((x) => x.name === name);
     return d ? store.get(sumKey(d)) : null;
@@ -542,7 +543,7 @@
 
   const EVENT_INFO = {
     hardAccel: ["Hard acceleration", "--fair"], hardBrake: ["Hard braking", "--poor"], longIdle: ["Long idle", "--accent"],
-    highRpm: ["High revs", "--fair"], overspeed: ["Fast cruising", "--poor"],
+    highRpm: ["High revs", "--fair"], overspeed: ["Fast cruising", "--poor"], climb: ["Climb in a high gear", "--fair"],
   };
   function eventText(e) {
     switch (e.type) {
@@ -551,6 +552,7 @@
       case "longIdle": return `${fDur(e.dur)} standing, ${fMl(e.fuelG / A.FUELS[S.fuel].density * 1000)}`;
       case "highRpm": return `up to ${Math.round(e.rmax)} rpm for ${fDur(e.dur)}`;
       case "overspeed": return `up to ${Math.round(e.vmax)} km/h for ${fDur(e.dur)}`;
+      case "climb": return `${fDur(e.dur)} at ${Math.round(e.vavg)} km/h, ${Math.round(e.ravg)} rpm` + (e.grade > 0 ? `, about ${Math.round(e.grade * 100)}% slope` : "");
       default: return "";
     }
   }
@@ -1077,7 +1079,7 @@
   function renderSettings() {
     $("#s-fuel").value = S.fuel; $("#s-price").value = S.price; $("#s-currency").value = S.currency; $("#s-mass").value = S.mass;
     $("#s-autoStart").checked = !!S.autoStart; $("#s-musicOnStart").checked = !!S.musicOnStart; $("#s-keepScreen").checked = !!S.keepScreen;
-    $("#s-speakSummary").checked = !!S.speakSummary; $("#s-home").value = S.home || ""; $("#s-work").value = S.work || "";
+    $("#s-speakSummary").checked = !!S.speakSummary; $("#s-slopeHint").checked = !!S.slopeHint; $("#s-home").value = S.home || ""; $("#s-work").value = S.work || "";
     $("#s-dir").textContent = S.dir || (N ? "" : "(browser: files you open)");
     $("#s-import").classList.toggle("hidden", !N);
     $("#s-priceMode").value = S.priceMode || "daily";
@@ -1156,7 +1158,7 @@
     $("#" + id).addEventListener("change", (e) => { S[key] = conv ? conv(e.target.value) || DEFAULTS[key] : e.target.value || DEFAULTS[key]; saveSettings(key); });
   });
   ["home", "work"].forEach((k) => $("#s-" + k).addEventListener("change", (e) => { S[k] = e.target.value.trim(); saveSettings(k); renderNavChips(); }));
-  ["autoStart", "musicOnStart", "keepScreen", "speakSummary"].forEach((k) => $("#s-" + k).addEventListener("change", (e) => { S[k] = e.target.checked; saveSettings(k); }));
+  ["autoStart", "musicOnStart", "keepScreen", "speakSummary", "slopeHint"].forEach((k) => $("#s-" + k).addEventListener("change", (e) => { S[k] = e.target.checked; saveSettings(k); }));
 
   // ------------------------------------------------------------------ called from Android
   window.app = {

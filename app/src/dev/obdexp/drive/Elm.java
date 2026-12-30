@@ -44,6 +44,10 @@ final class Elm {
         throw new IOException("No ELM327 reply over USB. Is the adapter plugged into the car?");
     }
 
+    int purgeFails() {
+        return link.purgeFails;
+    }
+
     String adapterName() {
         return link.name;
     }
@@ -146,13 +150,16 @@ final class Elm {
             List<int[]> rest = new ArrayList<>(frames.subList(1, frames.size()));
             if (rest.size() <= 15) rest.sort((a, b) -> (a.length > 0 ? a[0] & 0x0F : 0) - (b.length > 0 ? b[0] & 0x0F : 0));
             int[] data = new int[Math.max(n, 0) + 8 * frames.size()];
-            int len = 0;
+            int len = 0, seq = 1;
             for (int i = 2; i < f0.length; i++) data[len++] = f0[i];
             for (int[] f : rest) {
-                if (f.length == 0 || f[0] >> 4 != 2) continue;
+                // a missing or repeated frame would shift every later byte into the wrong value
+                if (f.length == 0 || f[0] >> 4 != 2 || (f[0] & 0x0F) != (seq & 0x0F)) return new int[0];
+                seq++;
                 for (int i = 1; i < f.length && len < data.length; i++) data[len++] = f[i];
             }
-            return Arrays.copyOf(data, Math.min(len, n));
+            if (len < n) return new int[0];     // incomplete reply
+            return Arrays.copyOf(data, n);
         }
         return new int[0];
     }

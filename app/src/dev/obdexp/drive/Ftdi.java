@@ -70,9 +70,23 @@ final class Ftdi {
         ctrl(3, div & 0xFFFF, div >>> 16);
     }
 
-    void purge() throws IOException {
-        ctrl(0, 1, 0);
+    /** Times the buffer-clear request failed and was worked around (seen through some USB-C hubs). */
+    volatile int purgeFails;
+
+    /**
+     * Clear old input before a command. Through some hubs this small control request fails now and
+     * then while the adapter is still connected and working; then retry once, else just read and
+     * discard what's waiting. A real unplug still shows up, because the write that follows fails.
+     */
+    void purge() {
         pending = new byte[0];
+        if (conn.controlTransfer(0x40, 0, 1, 0, null, 0, 300) >= 0) return;
+        purgeFails++;
+        if (conn.controlTransfer(0x40, 0, 1, 0, null, 0, 300) >= 0) return;
+        long end = System.currentTimeMillis() + 60;
+        while (System.currentTimeMillis() < end && conn.bulkTransfer(in, pkt, pkt.length, 20) > 2) {
+            // discard
+        }
     }
 
     void write(byte[] data) throws IOException {

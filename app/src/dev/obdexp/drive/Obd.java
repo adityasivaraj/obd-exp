@@ -99,6 +99,18 @@ final class Obd {
         return sup;
     }
 
+    /** False for values no road car can produce: a garbled reply rather than a reading. */
+    static boolean plausible(int id, double v) {
+        if (Double.isNaN(v) || Double.isInfinite(v)) return false;
+        switch (id) {
+            case 0x10: return v >= 0 && v <= 250;        // MAF g/s (this 1.5 L engine peaks under 100)
+            case 0x0C: return v >= 0 && v <= 9000;       // RPM
+            case 0x0D: return v >= 0 && v <= 220;        // speed km/h
+            case 0x05: case 0x0F: case 0x46: return v >= -40 && v <= 150;   // coolant, intake, ambient C
+            default: return true;
+        }
+    }
+
     /** Read several PIDs per request (CAN allows up to 6). */
     static Map<Integer, int[]> poll(Elm elm, List<Integer> pids, int batch) throws IOException {
         Map<Integer, int[]> vals = new LinkedHashMap<>();
@@ -106,15 +118,22 @@ final class Obd {
             StringBuilder req = new StringBuilder("01");
             for (int x : pids.subList(i, Math.min(pids.size(), i + batch))) req.append(String.format("%02X", x));
             int[] p = elm.first(req.toString(), 5000);
-            if (p == null || p[0] != 0x41) continue;
+            if (p == null || p.length == 0 || p[0] != 0x41) continue;
+            List<Integer> asked = pids.subList(i, Math.min(pids.size(), i + batch));
+            Map<Integer, int[]> got = new LinkedHashMap<>();
             int j = 1;
+            boolean ok = true;
             while (j < p.length) {
                 int pid = p[j];
                 Integer n = BY_ID.containsKey(pid) ? Integer.valueOf(BY_ID.get(pid).len) : EXTRA_LEN.get(pid);
-                if (n == null || j + 1 + n > p.length) break;
-                vals.put(pid, Arrays.copyOfRange(p, j + 1, j + 1 + n));
+                if (n == null || !asked.contains(pid) || got.containsKey(pid) || j + 1 + n > p.length) {
+                    ok = false;         // garbled reply: keep none of it rather than misread values
+                    break;
+                }
+                got.put(pid, Arrays.copyOfRange(p, j + 1, j + 1 + n));
                 j += 1 + n;
             }
+            if (ok) vals.putAll(got);
         }
         return vals;
     }

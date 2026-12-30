@@ -59,7 +59,8 @@ public class DriveService extends Service {
     private static long startedAt, rows;
     private static final double[] cur = new double[256];
     private static double km, fuelG, lph = Double.NaN, ikmpl = Double.NaN, pedal = Double.NaN, idleNow, idleTotal, coastKm, density = 754;
-    private static boolean coasting;
+    private static boolean coasting, climbing;
+    private Speaker speaker;
     private static Location fix;
     private static final List<double[]> track = new ArrayList<>();
 
@@ -86,7 +87,7 @@ public class DriveService extends Service {
                         .put("ikmpl", Double.isNaN(ikmpl) ? JSONObject.NULL : round(ikmpl, 1))
                         .put("pedal", Double.isNaN(pedal) ? JSONObject.NULL : round(pedal, 0))
                         .put("idleNow", round(idleNow, 0)).put("idleTotal", round(idleTotal, 0))
-                        .put("coasting", coasting).put("coastKm", round(coastKm, 2)).put("trackLen", track.size());
+                        .put("coasting", coasting).put("climb", climbing).put("coastKm", round(coastKm, 2)).put("trackLen", track.size());
                 if (fix != null) {
                     o.put("gps", new JSONObject().put("lat", fix.getLatitude()).put("lon", fix.getLongitude())
                             .put("acc", round(fix.getAccuracy(), 0))
@@ -214,6 +215,7 @@ public class DriveService extends Service {
             rows = 0;
             startedAt = 0;
             km = fuelG = idleNow = idleTotal = coastKm = 0;
+            climbing = false;
             lph = ikmpl = pedal = Double.NaN;
             coasting = false;
             fix = null;
@@ -273,6 +275,11 @@ public class DriveService extends Service {
 
             SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", Locale.US);
             long pauseSince = 0;
+            // climbing in a high gear: same rule as the report's "climb" events (analysis.js)
+            double accEma = 0, prevSpd = Double.NaN;
+            long climbSince = 0, climbOffSince = 0, lastClimbSay = 0;
+            List<double[]> altPts = new ArrayList<>();
+            int purgeSeen = 0;
             boolean priceTried = false, fixedCity = !FuelPrice.fixedCity(this).isEmpty();
             long t0 = System.currentTimeMillis(), lastReply = t0, lastNote = 0, prevT = 0, engineOffSince = 0;
             boolean engineSeen = false;
@@ -306,6 +313,12 @@ public class DriveService extends Service {
                     continue;
                 }
                 long now = System.currentTimeMillis();
+                int pf = elm.purgeFails();
+                if (pf < purgeSeen) purgeSeen = 0;          // a new connection starts counting again
+                if (pf > purgeSeen) {
+                    if (pf <= 30) event(t0, "buffer-clear request failed, retried; adapter still connected (" + pf + " so far)");
+                    purgeSeen = pf;
+                }
                 if (raw.isEmpty()) {
                     if (pauseSince == 0) {
                         pauseSince = now;
@@ -331,6 +344,7 @@ public class DriveService extends Service {
                         if (b == null) continue;
                         try {
                             double v = Obd.BY_ID.get(id).dec.f(b);
+                            if (!Obd.plausible(id, v)) continue;
                             cur[id] = v;
                             row.append(num(v));
                         } catch (Exception ignored) {
@@ -355,7 +369,8 @@ public class DriveService extends Service {
                 if (n % 20 == 0) w.flush();
 
                 // ---- live trip numbers (same fuel model as the analysis screen)
-                double dt = prevT == 0 ? 0 : Math.min((now - prevT) / 1000.0, 2.0);
+                double gap = prevT == 0 ? 0 : (now - prevT) / 1000.0;
+                double dt = gap > 5 ? 0 : Math.min(gap, 2.0);
                 prevT = now;
                 synchronized (LOCK) {
                     rows = n;
@@ -367,7 +382,7 @@ public class DriveService extends Service {
                     }
                     boolean rest = Double.isNaN(app) || app <= appRest + 1.5;
                     coasting = st == 0 && o2 < 0.12 && rest && rpm > 900 && spd > 5;
-                    double gs = Double.isNaN(maf) || coasting ? 0 : maf / 14.7 * (1 + (st + lt) / 100) / (lam > 0.5 ? lam : 1);
+                    double gs = Double.isNaN(maf) || coasting || rpm < 300 ? 0 : Math.max(0, maf / 14.7 * (1 + (st + lt) / 100) / (lam > 0.5 ? lam : 1));
                     double dkm = spd * dt / 3600;
                     km += dkm;
                     fuelG += gs * dt;
@@ -378,6 +393,40 @@ public class DriveService extends Service {
                     kmplEmaD = kmplEmaD * Math.max(0, 1 - dt / 4) + dkm;
                     kmplEmaF = kmplEmaF * Math.max(0, 1 - dt / 4) + gs * dt / density;
                     ikmpl = spd > 3 ? (kmplEmaF > 1e-6 ? Math.min(99, kmplEmaD / kmplEmaF) : 99) : Double.NaN;
+                    if (dt > 0) {
+                        double acc = Double.isNaN(prevSpd) ? 0 : (spd - prevSpd) / 3.6 / dt;
+                        accEma += (acc - accEma) * Math.min(1, dt / 1.5);
+                    }
+                    prevSpd = spd;
+                    if (g != null && g.hasAltitude() && g.getAccuracy() < 15) altPts.add(new double[]{km, g.getAltitude()});
+                    while (altPts.size() > 2 && altPts.get(1)[0] < km - 0.3) altPts.remove(0);
+                    double grade = Double.NaN;
+                    if (!altPts.isEmpty() && altPts.get(altPts.size() - 1)[0] > km - 0.05) {
+                        double[] last = altPts.get(altPts.size() - 1);
+                        for (double[] pt : altPts) if (pt[0] <= last[0] - 0.15) grade = (last[1] - pt[1]) / ((last[0] - pt[0]) * 1000);
+                    }
+                    double absLoad = val(0x43, 0), ect = val(0x05, 0);
+                    boolean heavy = ect >= 70 && spd >= 15 && spd <= 90 && rpm < 2100 && (absLoad >= 70 || lam < 0.97);
+                    boolean climb = heavy && (accEma < 0.3 || (!Double.isNaN(grade) && grade >= 0.04 && accEma < 0.8));
+                    if (climb) {
+                        climbOffSince = 0;
+                        if (climbSince == 0) climbSince = now;
+                    } else if (climbSince != 0) {
+                        if (climbOffSince == 0) climbOffSince = now;
+                        else if (now - climbOffSince > 2000) {
+                            climbSince = 0;
+                            climbing = false;
+                        }
+                    }
+                    if (climbSince != 0 && !climbing && now - climbSince >= 3000) {
+                        climbing = true;
+                        event(t0, String.format(Locale.US, "climbing in a high gear: %.0f km/h, %.0f rpm, load %.0f%%", spd, rpm, absLoad));
+                        if (now - lastClimbSay > 120000 && Store.prefs(this).getBoolean("slopeHint", true)) {
+                            lastClimbSay = now;
+                            if (speaker == null) speaker = new Speaker(this);
+                            speaker.say("Climbing in a high gear. Move the lever to S.");
+                        }
+                    }
                     if (spd < 1) {
                         idleNow += dt;
                         idleTotal += dt;
@@ -400,7 +449,7 @@ public class DriveService extends Service {
                 if (now - lastNote > 5000) {
                     lastNote = now;
                     String t = String.format(Locale.US, "%.1f km · %s · %d min", kmEnd,
-                            fuelEnd > 0.001 ? String.format(Locale.US, "%.1f km/L", kmEnd / fuelEnd) : "–", (now - t0) / 60000);
+                            fuelEnd > 0.001 ? String.format(Locale.US, "%.1f km/L trip average", kmEnd / fuelEnd) : "–", (now - t0) / 60000);
                     ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(NOTE_ID, note(t));
                 }
             }
@@ -438,6 +487,13 @@ public class DriveService extends Service {
         }
     }
 
+    @Override
+    public void onDestroy() {
+        if (speaker != null) speaker.shutdown();
+        speaker = null;
+        super.onDestroy();
+    }
+
     // ---------------------------------------------------------------- event log next to each drive
     // obd-<time>-events.txt: adapter pauses, what it answered, USB drop-outs and reconnects
     private BufferedWriter events;
@@ -471,7 +527,7 @@ public class DriveService extends Service {
     private Elm waitForAdapter(UsbManager usb) {
         setState("reconnecting", "Adapter disconnected. Waiting up to a minute for it to come back…");
         long until = System.currentTimeMillis() + 60000;
-        Elm.sleep(1500);
+        Elm.sleep(400);
         while (!stopFlag && System.currentTimeMillis() < until) {
             for (UsbDevice d : usb.getDeviceList().values()) {
                 if (!usb.hasPermission(d)) continue;
@@ -482,7 +538,7 @@ public class DriveService extends Service {
                 } catch (Exception ignored) {
                 }
             }
-            Elm.sleep(1000);
+            Elm.sleep(300);
         }
         return null;
     }

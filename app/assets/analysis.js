@@ -106,6 +106,7 @@
 
     const t = C.t;
     const get = (k, dflt) => C[k] ? ffill(C[k]) : new Float64Array(n).fill(dflt);
+    if (C.MAF) C.MAF = C.MAF.map((x) => (x >= 0 && x <= 250 ? x : NaN));   // garbled replies, not readings
     const v = get("SPEED", 0), maf = get("MAF", 0), rpm = get("RPM", 800);
     const st = get("STFT1", 0), lt = get("LTFT1", 0), lam = get("LAMBDA_CMD", 1), o2 = get("O2S11", 0.5);
     const ect = get("ECT", 90), app = C.APP_D ? ffill(C.APP_D) : null, volt = get("MODULE_V", NaN);
@@ -204,6 +205,31 @@
       for (let i = i0; i <= i1; i++) rmax = Math.max(rmax, rpm[i]);
       const g = fuelBetween(i0, i1);
       events.push({ type: "highRpm", i0, i1, rmax, dur: t[i1] - t[i0], fuelG: g, wasteG: 0.15 * g });
+    });
+    // climbing in a high gear: heavy load at low revs without much speed gain (or on a GPS-measured
+    // slope of 4 %+ over 150 m). The engine then runs rich; that extra fuel is the waste counted.
+    // Same rule as the live slope hint in DriveService.
+    const absLoad = get("ABS_LOAD", 0), grade = new Float64Array(n).fill(NaN);
+    if (alt) {
+      const pts = [];
+      for (let i = 0, j = 0; i < n; i++) {
+        if (!isNaN(alt[i]) && (!acc || acc[i] < 15)) pts.push([dist[i], alt[i]]);
+        while (pts.length > 2 && pts[1][0] < dist[i] - 0.3) pts.shift();
+        const last = pts[pts.length - 1];
+        if (!last || last[0] < dist[i] - 0.05) continue;
+        for (const p of pts) if (p[0] <= last[0] - 0.15) grade[i] = (last[1] - p[1]) / ((last[0] - p[0]) * 1000);
+      }
+    }
+    span((i) => ect[i] >= 70 && v[i] >= 15 && v[i] <= 90 && rpm[i] < 2100 && (absLoad[i] >= 70 || lam[i] < 0.97) &&
+        (a[i] < 0.3 || (grade[i] >= 0.04 && a[i] < 0.8)), 3, (i0, i1) => {
+      let vs = 0, rs = 0, rich = 0, gmax = 0;
+      for (let i = i0; i <= i1; i++) {
+        vs += v[i]; rs += rpm[i];
+        if (lam[i] > 0.5 && lam[i] < 1) rich += gs[i] * dt[i] * (1 - lam[i]);
+        if (grade[i] > gmax) gmax = grade[i];
+      }
+      const k = i1 - i0 + 1;
+      events.push({ type: "climb", i0, i1, dur: t[i1] - t[i0], vavg: vs / k, ravg: rs / k, grade: gmax, fuelG: fuelBetween(i0, i1), wasteG: rich });
     });
     const roadLoad = (kmh) => { const s = kmh / 3.6; return 0.012 * mass * 9.81 + 0.5 * 1.2 * 0.89 * s * s; };
     span((i) => v[i] > T.overspeed, 5, (i0, i1) => {
@@ -360,6 +386,15 @@
         ". Press the pedal about a third of the way and take roughly 8–10 s to reach 40 km/h. The gearbox shifts up sooner and the " +
         "engine stays at low revs, where it is most efficient.", wasteOf("hardAccel"));
     }
+    const cl = byType("climb");
+    if (cl.length) {
+      const dur = cl.reduce((s, e) => s + e.dur, 0), r = cl.reduce((s, e) => s + e.ravg * e.dur, 0) / Math.max(1e-6, dur);
+      push("climb", "Shift down for climbs",
+        `You climbed in a high gear ${cl.length} time${cl.length > 1 ? "s" : ""} (${fmtDur(dur)} in total, at about ${Math.round(r)} rpm). ` +
+        "With a heavy pedal at low revs the engine runs rich, and the gearbox downshifts late. At the start of a climb move the " +
+        "lever to S, or give one firm press of the pedal so it shifts down early, then ease off; back to D at the top. Slowly " +
+        "pressing deeper and deeper keeps it in the high gear.", wasteOf("climb"));
+    }
     const hb = byType("hardBrake");
     if (hb.length) {
       push("hardBrake", "Lift off earlier instead of braking hard",
@@ -447,7 +482,7 @@
       trimWarm, fuelLevelStart: fuelStart, fuelLevelEnd: fuelEnd, ectMax,
       fuelType: opts.fuel, fuelLabel: fuel.label, price,
       segments: segs, stretches, events, tips, notes, series, segOfT,
-      counts: { hardAccel: ha.length, hardBrake: hb.length, longIdle: li.length, highRpm: hr.length, overspeed: os.length },
+      counts: { hardAccel: ha.length, hardBrake: hb.length, longIdle: li.length, highRpm: hr.length, overspeed: os.length, climb: cl.length },
     };
   }
 
@@ -466,6 +501,10 @@
     if (hb.length) out.push({ key: "hardBrake", ml: ml(hb.reduce((s, e) => s + e.wasteG, 0)),
       text: `${hb.length} hard stop${hb.length > 1 ? "s" : ""} (from ${Math.round(Math.max(...hb.map((e) => e.v0)))} km/h)`,
       tip: "Lift off earlier and let the car coast on zero fuel before braking." });
+    const cl = ev("climb");
+    if (cl.length) out.push({ key: "climb", ml: ml(cl.reduce((s, e) => s + e.wasteG, 0)),
+      text: `Climbing in a high gear for ${fmtDur(cl.reduce((s, e) => s + e.dur, 0))}`,
+      tip: "Move the lever to S at the start of a climb, or press firmly once so it shifts down." });
     if (hr.length) out.push({ key: "highRpm", ml: ml(hr.reduce((s, e) => s + e.wasteG, 0)),
       text: `High revs (up to ${Math.round(Math.max(...hr.map((e) => e.rmax)))} rpm)`,
       tip: "Ease off the pedal so the gearbox upshifts; stay under 2,500 rpm." });

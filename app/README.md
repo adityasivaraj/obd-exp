@@ -67,6 +67,10 @@ connects to the car stereo over Bluetooth.
     drive also opens it (Settings). When the drive ends, car mode closes and the report opens; when the
     stereo disconnects and nothing is recording, car mode closes.
 - **Trips tab:** every drive with distance, time, km/L, cost and a 0–100 score, plus totals.
+- **Slope hint:** when you climb in a high gear (heavy load at low revs, not speeding up, or a GPS-measured
+  slope of 4% or more), the app says "Climbing in a high gear. Move the lever to S", at most every 2 minutes,
+  and shows it as the coaching line. It runs in the recording service, so it works while Google Maps is in
+  front. Reports list these climbs, with the extra fuel from the engine running rich. Switch: Settings > Slope hint.
 - **Money stays hidden:** every amount spent (live, car mode, reports, trips, tips) shows as "₹ ···".
   Tap one to show all of them for 10 seconds; tap again to hide them sooner.
 - **Drive report:**
@@ -173,7 +177,7 @@ music drains it. A USB-C hub with **USB-PD pass-through** fixes that: it has a U
 USB-C PD car charger, 20 W or more) and a USB-A data port for the vLinker, and the phone charges while it
 talks to the adapter. Plain "Y" splitter cables without PD usually give either charging or data, not
 both. Some hubs briefly drop the USB devices when the charger is plugged in or out; the app waits up to a
-minute for the adapter to come back, so the drive continues. Tested: an Insignia NS-PU378CHM hub works
+minute for the adapter to come back (usually about a second), so the drive continues. Tested: an Insignia NS-PU378CHM hub works
 (USB-C PD in, vLinker on its USB-A port).
 
 ## Files
