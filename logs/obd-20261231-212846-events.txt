@@ -1,0 +1,6 @@
+21:32:24  t=218.3 s  climbing in a high gear: 31 km/h, 1443 rpm, load 32%
+21:33:08  t=261.7 s  climbing in a high gear: 27 km/h, 1257 rpm, load 39%
+21:35:38  t=411.9 s  buffer-clear request failed, retried; adapter still connected (1 so far)
+21:36:43  t=477.0 s  USB link lost: write to the adapter failed (unplugged?) (last: 0143444547494A -> (no reply))
+21:37:14  t=508.5 s  adapter back after 31.5 s
+21:37:53  t=546.8 s  USB link lost: write to the adapter failed (unplugged?) (last: 014C -> (no reply))

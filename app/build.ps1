@@ -54,6 +54,10 @@ Run "$tools\d8.bat" (@("--release", "--min-api", "26", "--lib", $androidJar, "--
 Write-Host "== package and sign"
 Push-Location "$out\dex"
 try { Run "$tools\aapt.exe" @("add", "$out\unsigned.apk", "classes.dex") | Out-Null } finally { Pop-Location }
+# aapt2 on Windows stores files in asset subfolders as "assets/dir\file", which the app can't load.
+# Keep assets in one folder; stop here if a subfolder sneaks back in.
+$bad = & "$tools\aapt.exe" list "$out\unsigned.apk" | Where-Object { $_ -like "*\*" }
+if ($bad) { throw "APK paths with a backslash (put assets in app/assets itself, not a subfolder): $bad" }
 Run "$tools\zipalign.exe" @("-p", "-f", "4", "$out\unsigned.apk", "$out\aligned.apk")
 $ks = Join-Path $env:USERPROFILE ".android\debug.keystore"
 if (-not (Test-Path $ks)) {

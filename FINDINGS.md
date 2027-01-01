@@ -25,9 +25,10 @@ compared with its base map. "Warm" means coolant at 80 °C or more (85 °C in th
 | F9 | Gearbox clutches open in Park, no clutch faults | Confirmed | 2026-12-20 |
 | F10 | Gearbox ID scan not done yet | Open | 2026-12-27 |
 | F11 | The phone logs about 1.8× faster than the PC | Confirmed | 2026-12-27 |
-| F12 | Warm idle trim rising: about 18% since Dec 28, 10–15% before | Open | 2026-12-28 |
+| F12 | Warm idle trim higher on short drives (up to ~21%); 14–15% on longer ones | Open | 2026-12-28 |
 | F13 | Through the hub, one USB request fails every 10–60 s; the adapter stays connected | Likely | 2026-12-29 |
-| F14 | Climbing in a high gear makes the engine run rich, but costs little fuel so far | Likely | 2026-12-30 |
+| F14 | Real climbs are slow (13–25 km/h, 6–10%) at low load; the late downshift costs little fuel | Likely | 2026-12-30 |
+| F15 | Gear can be read from RPM ÷ speed (no torque converter): 1st–5th found | Confirmed | 2027-01-01 |
 
 ## Details
 
@@ -134,6 +135,8 @@ Warm idle = coolant 75 °C or more, stopped, MAF under 4 g/s:
 
 - Four drives in a row at about 18%. All were short cold starts, so each had only 40–200 warm
   idle readings. Warm cruise trim is unchanged (F1), so this is idle only.
+- Dec 30–Jan 1 (7 drives): total 12.0–21.0%. The short morning drives are highest (21.0% on Dec 31);
+  the two longest drives (5.6 km and 9.5 km) were 14.4% and 15.2%. Not getting worse.
 - Single LTFT1 spikes to 38–44% appear in both logs (64.8% on Dec 27). They are one-reading glitches,
   not real changes.
 - A higher idle trim is what a small vacuum leak would show (F2). Watch it: if warm idle trim stays
@@ -158,8 +161,16 @@ Warm idle = coolant 75 °C or more, stopped, MAF under 4 g/s:
   report counted it as about 110 mL of fuel, giving 6.2 km/L where the live numbers showed ~8.9.
 - Fixed in version 1.0.261230.0755: garbled or incomplete replies are dropped, impossible values
   are ignored (also when re-analysing old logs), and a real reconnect takes about 1 s instead of 3.4 s.
+- Dec 30–Jan 1, with the workaround: 1–46 buffer-clear failures per drive, all handled without a gap.
+  But now a real drop also happens about once a drive: writing to the adapter fails. Most come back
+  in 5–31 s; three didn't within the minute the app waited. Two of those were the ignition being
+  switched off (the car's Bluetooth dropped in the same second). One was not: on Dec 31 at 21:55 the
+  drive ended while moving at 27 km/h.
+- Fixed in version 1.0.270101.0249: while the GPS shows the car moving, the app keeps waiting for
+  the adapter (it gives up only after a minute without it and two minutes standing still), and asks
+  for USB permission if the adapter comes back as a new device.
 
-### F14. Climbing in a high gear makes the engine run rich (Likely)
+### F14. Real climbs are slow and at low load (Likely)
 - Warm, at 70% load or more, the engine computer asks for a rich mixture (commanded lambda down to
   0.91–0.93). In all logs from Dec 21–29: 138 s of this, at about 1,700 rpm and 34 km/h, which is a
   high gear with a heavy pedal, as on a slope before the gearbox downshifts.
@@ -167,6 +178,19 @@ Warm idle = coolant 75 °C or more, stopped, MAF under 4 g/s:
   all fuel logged. The routes so far have few real climbs, so steeper slopes may cost more.
 - Tip: move the lever to S at the start of a climb, or give one firm press of the pedal so the
   gearbox downshifts early, then ease off. Avoid slowly pressing deeper and deeper in a high gear.
+- Dec 30–Jan 1 with GPS height (accuracy about 4 m): the real climbs (4%+ over 150 m) were 6–10%,
+  at 13–25 km/h and 1,200–1,700 rpm, with average load only 17–38% and a light pedal. The first slope
+  hint (heavy load, or a rich mixture, without needing GPS) never matched them, and fired on flat or
+  downhill road instead (grade −5% to +1% at most hints on Jan 1).
+- From version 1.0.270101.0249 the hint needs a GPS slope of 4%+, 10–80 km/h, under 1,700 rpm and
+  30%+ load for 4 s. On all logs this matches only the Dec 31 21:28 climbs.
+
+### F15. Gear from RPM ÷ speed (Confirmed)
+- The dual-clutch gearbox has no torque converter, so in gear RPM ÷ speed is fixed. Peaks in all
+  logs (rpm per km/h): 1st ~97, 2nd ~64, 3rd ~44, 4th ~33.5, 5th ~26.5. 6th (~21, estimated) was
+  never used: town driving.
+- About 70% of readings above 6 km/h match a gear within 9%; the rest are gear changes, clutch slip
+  and coasting. The app shows the gear from version 1.0.270101.0249 ("–" when it can't tell).
 
 ## Drives
 
@@ -186,6 +210,13 @@ Warm idle = coolant 75 °C or more, stopped, MAF under 4 g/s:
 | `obd-20261228-191058` | Phone, hub | 2.7 km | 8 min | 36→90 °C | 12.5 / 14.6% | 9.5 km/L |
 | `obd-20261229-095022` | Phone, hub | 1.5 km | 6 min | 29→77 °C | (no cruise) | 7.8 km/L; 11 USB request failures |
 | `obd-20261229-191430` | Phone, hub | 2.5 km | 9 min | 33→90 °C | 12.5 / 14.9% | 8.8 km/L; 21 USB request failures |
+| `obd-20261230-095129` | Phone, hub | 1.6 km | 6 min | 29→78 °C | (no cruise) | 7.5 km/L |
+| `obd-20261230-192723` | Phone, hub | 2.7 km | 10 min | 31→91 °C | 12.5 / 15.2% | 9.4 km/L |
+| `obd-20261231-093917` | Phone, hub | 2.2 km | 8 min | 28→88 °C | 12.5 / 14.0% | 7.8 km/L |
+| `obd-20261231-183832` | Phone, hub | 3.4 km | 12 min | 31→93 °C | 12.5 / 14.8% | 8.9 km/L |
+| `obd-20261231-212846` | Phone, hub | 2.0 km | 9 min | 44→90 °C | (no cruise) | 7.9 km/L; real climbs |
+| `obd-20261231-213918` | Phone, hub | 5.6 km | 16 min | 90→95 °C | 11.7 / 9.6% | 12.5 km/L; ended early (adapter lost) |
+| `obd-20270101-014705` | Phone, hub | 9.5 km | 25 min | 44→96 °C | 11.7 / 13.4% | 10.0 km/L |
 
 ## History
 - 2026-12-27: File started. F1, F9 from the Dec 20–25 logs; the rest from the first phone drives
@@ -199,3 +230,7 @@ Warm idle = coolant 75 °C or more, stopped, MAF under 4 g/s:
 - 2026-12-30: F13 corrected: the adapter stays connected; one USB request fails (the user noticed
   MiXplorer only asks once). Now Likely, with a workaround in the app. New F14 (rich mixture when
   climbing in a high gear).
+- 2027-01-01: Added 7 drives (Dec 30–Jan 1). F12 updated (not getting worse). F13: real adapter drops
+  about once a drive, one ended a drive while moving; the app now keeps waiting while moving. F14
+  rewritten: real climbs are slow and at low load, so the first slope hint was wrong; it now needs a
+  GPS slope. New F15 (gear from RPM ÷ speed).

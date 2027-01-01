@@ -13,12 +13,15 @@ connects to the car stereo over Bluetooth.
 - **Drive tab:** one Start button, or it starts by itself when you plug in the adapter. While driving it
   shows speed, current and trip km/L, fuel used and cost (hidden as "₹ ···" until tapped), RPM, coolant, pedal and coasting distance, a
   live map, and coaching hints ("Easy on the pedal", "Coasting: no fuel", "Stopped for 2 min: switch
-  off…"). Recording continues with the screen off or another app in front. It stops and saves by itself
-  when the engine is switched off, or from the notification's **Stop** button. If the adapter drops out
-  (a loose plug or a USB splitter re-connecting), it waits up to a minute for it to come back and carries
-  on in the same file; only after that does it save and stop.
+  off…"), plus the **gear** (worked out from RPM ÷ speed; "–" while changing gear or coasting).
+  Recording continues with the screen off or another app in front. It stops and saves by itself when the
+  engine is switched off; **End trip** (top of the drive card and in car mode; tap twice), the
+  notification's **Stop** button or "end the trip" by voice stop it by hand. If the adapter drops out (a
+  loose plug or a USB hub hiccup), it keeps waiting while the GPS shows you moving and carries on in
+  the same file; it only saves and stops after a minute without the adapter and two minutes standing
+  still.
 - **Now playing:** the song, artist, album art and progress of YouTube Music (or whatever is playing), with
-  play/pause, previous, next and tap-to-seek. It uses Android's media-session API, the one Android Auto
+  play/pause, previous, next and a seek bar you can drag. It uses Android's media-session API, the one Android Auto
   and the lock screen use, so the buttons act on the player directly and show its real state. This
   needs **notification access** (the Allow button on the card); without it the buttons fall back to
   plain media keys, with no song info. Settings can open YouTube Music when a drive starts.
@@ -67,8 +70,9 @@ connects to the car stereo over Bluetooth.
     drive also opens it (Settings). When the drive ends, car mode closes and the report opens; when the
     stereo disconnects and nothing is recording, car mode closes.
 - **Trips tab:** every drive with distance, time, km/L, cost and a 0–100 score, plus totals.
-- **Slope hint:** when you climb in a high gear (heavy load at low revs, not speeding up, or a GPS-measured
-  slope of 4% or more), the app says "Climbing in a high gear. Move the lever to S", at most every 2 minutes,
+- **Slope hint:** when you climb in a high gear (a GPS-measured slope of 4% or more over 150 m, under
+  1,700 rpm, with the engine working), the app says "Climbing in a high gear. Move the lever to S", at
+  most every 2 minutes; without GPS height it stays silent,
   and shows it as the coaching line. It runs in the recording service, so it works while Google Maps is in
   front. Reports list these climbs, with the extra fuel from the engine running rich. Switch: Settings > Slope hint.
 - **Money stays hidden:** every amount spent (live, car mode, reports, trips, tips) shows as "₹ ···".
@@ -135,19 +139,22 @@ Assist adds two things on top of it. Settings > "While Google Maps is open" choo
 layouts below.
 
 **Music panel and mic** (the default):
-- A **panel along the bottom**: album art, song and artist, previous / play-pause / next, Maps' ETA (the
-  panel covers Maps' own ETA strip, so it shows it instead), and two buttons:
-  - **Expand:** back to the full car-mode dashboard.
-  - **Minimize:** the panel goes away so Maps has the whole screen; only the mic stays, with a small **▲**
-    under it to bring the panel back.
+- A slim **panel along the bottom**, only while Maps is navigating: album art, song and artist, Maps'
+  ETA (the panel covers Maps' own ETA strip, so it shows it instead), previous / play-pause / next, and
+  two buttons:
+  - **Expand** (⤢): back to the full car-mode dashboard.
+  - **Minimize** (⌄): the panel goes away so Maps has the whole screen; only the mic stays, with a small
+    **▲** under it to bring the panel back.
 - A **floating mic**: tap it and speak, without leaving Maps. It turns red while listening and shows what
   it heard. It takes the same commands as the mic in the app ("play …", "next", "navigate to …", "call …",
-  "read my messages", "reply to …"; anything else goes to Gemini). Drag it anywhere; it remembers the spot.
+  "read my messages", "reply to …"; anything else goes to Gemini). Drag it anywhere; it remembers the spot
+  and always stays fully on screen. What it heard shows in a small note above the panel.
   It needs the **Microphone** permission (Settings > Permissions); without it, the mic opens Drive Assist's
   usual voice screen.
 - In landscape the panel starts minimized; ▲ opens it, half the screen wide, in the bottom corner.
-- It appears whenever car mode is on and Drive Assist is in the background while Maps is navigating (or
-  right after Drive Assist opened Maps), and goes away when you come back to Drive Assist.
+- The mic appears whenever car mode is on and Drive Assist is in the background while Maps is navigating
+  (or right after Drive Assist opened Maps or YouTube Music); the music panel only while Maps navigates.
+  Both go away when you come back to Drive Assist.
 - "Play …" opens YouTube Music to start the song; while navigating, Maps comes back to the front by itself
   a few seconds later.
 - It needs "Display over other apps" (Settings > Permissions). Without it, the floating dashboard is used.
@@ -235,4 +242,4 @@ The thresholds and reference curve are at the top of `assets/analysis.js`.
 | `src/.../FuelPrice.java` | The daily petrol price for your city |
 | `assets/analysis.js` | The drive analysis (plain JS, also runs in Node for testing) |
 | `assets/app.js`, `index.html`, `app.css` | The interface |
-| `assets/vendor/leaflet.*` | Leaflet 1.9.4 for the maps (tiles © OpenStreetMap) |
+| `assets/leaflet.*` | Leaflet 1.9.4 for the maps (tiles © OpenStreetMap). Keep assets in `assets/` itself: the Windows build packs subfolders with a backslash the app can't load |

@@ -65,6 +65,9 @@ final class NavPanel {
     private final float dp;
     private boolean armed, launchedOutside, minimized, landscape;
     private LinearLayout panel, bubble;
+    private TextView labelView;
+    private WindowManager.LayoutParams labelLp;
+    private boolean labelShown, navNow;
     private WindowManager.LayoutParams panelLp, bubbleLp;
     private ImageView art, playIcon, micIcon;
     private View restore;
@@ -119,10 +122,15 @@ final class NavPanel {
         @Override
         public void run() {
             if (!armed) return;
-            boolean show = launchedOutside || navigating(ctx);
+            navNow = navigating(ctx);
+            boolean show = launchedOutside || navNow;
             if (show && bubble == null) addViews();
             else if (!show && bubble != null && !listening) removeViews();
-            if (bubble != null) refresh();
+            if (bubble != null) {
+                syncPanel();
+                clampBubble();      // also after the screen rotates
+                refresh();
+            }
             ui.postDelayed(this, 1000);
         }
     };
@@ -200,22 +208,26 @@ final class NavPanel {
     private void addViews() {
         landscape = ctx.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
         minimized = landscape || Store.prefs(ctx).getBoolean("panelMinimized", false);
+        navNow = navigating(ctx);
         buildPanel();
         buildBubble();
+        buildLabel();
         try {
-            if (!minimized) wm.addView(panel, panelLp);
             wm.addView(bubble, bubbleLp);
         } catch (Exception e) {      // permission withdrawn
             panel = null;
             bubble = null;
             armed = false;
+            return;
         }
+        syncPanel();
+        clampBubble();
         artKey = "";
         refresh();
     }
 
     private void removeViews() {
-        for (View v : new View[]{panel, bubble}) {
+        for (View v : new View[]{panel, bubble, labelView}) {
             if (v != null && v.isAttachedToWindow()) {
                 try {
                     wm.removeView(v);
@@ -225,12 +237,51 @@ final class NavPanel {
         }
         panel = null;
         bubble = null;
+        labelView = null;
+        labelShown = false;
     }
+
+    /** The music panel is attached only while Maps navigates and it isn't minimized. */
+    private void syncPanel() {
+        if (panel == null || bubble == null) return;
+        boolean want = navNow && !minimized;
+        try {
+            if (want && !panel.isAttachedToWindow()) wm.addView(panel, panelLp);
+            if (!want && panel.isAttachedToWindow()) wm.removeView(panel);
+        } catch (Exception ignored) {
+        }
+        restore.setVisibility(navNow && minimized ? View.VISIBLE : View.GONE);
+    }
+
+    private int[] screen() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Rect b = wm.getCurrentWindowMetrics().getBounds();
+            return new int[]{b.width(), b.height()};
+        }
+        DisplayMetrics m = new DisplayMetrics();
+        wm.getDefaultDisplay().getRealMetrics(m);
+        return new int[]{m.widthPixels, m.heightPixels};
+    }
+
+    /** Keep the whole mic (and the button under it) on screen. */
+    private void clampBubble() {
+        if (bubble == null) return;
+        int[] s = screen();
+        int w = px(BUBBLE_W), h = bubble.getHeight() > 0 ? bubble.getHeight() : px(124);
+        int x = Math.max(0, Math.min(s[0] - w, bubbleLp.x)), y = Math.max(px(28), Math.min(s[1] - h - px(12), bubbleLp.y));
+        if (x != bubbleLp.x || y != bubbleLp.y) {
+            bubbleLp.x = x;
+            bubbleLp.y = y;
+            try { wm.updateViewLayout(bubble, bubbleLp); } catch (Exception ignored) { }
+        }
+    }
+
+    private static final int BUBBLE_W = 76;
 
     private void buildPanel() {
         panel = new LinearLayout(ctx);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(px(14), px(12), px(14), px(12));
+        panel.setPadding(px(10), px(8), px(8), px(8));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(cCard());
         float r = 22 * dp;
@@ -244,44 +295,43 @@ final class NavPanel {
         art.setScaleType(ImageView.ScaleType.CENTER_CROP);
         art.setBackground(round(0xFFFF0033, 10));
         art.setClipToOutline(true);
-        art.setLayoutParams(new LinearLayout.LayoutParams(px(52), px(52)));
+        art.setLayoutParams(new LinearLayout.LayoutParams(px(44), px(44)));
         row.addView(art);
         LinearLayout col = new LinearLayout(ctx);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(px(12), 0, px(4), 0);
+        col.setPadding(px(10), 0, px(2), 0);
         title = new TextView(ctx);
         title.setTextColor(cText());
-        title.setTextSize(16);
+        title.setTextSize(15);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setSingleLine();
         title.setEllipsize(TextUtils.TruncateAt.END);
         artist = new TextView(ctx);
         artist.setTextColor(cMuted());
-        artist.setTextSize(13);
+        artist.setTextSize(12);
         artist.setSingleLine();
         artist.setEllipsize(TextUtils.TruncateAt.END);
         col.addView(title);
         col.addView(artist);
         row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        row.addView(icon(R.drawable.ic_prev, 48, 12, cSoft(), cText(), () -> media("prev")));
-        playIcon = icon(R.drawable.ic_play, 56, 14, cText(), night() ? 0xFF0E1013 : 0xFFFFFFFF, () -> media("toggle"));
-        row.addView(playIcon);
-        row.addView(icon(R.drawable.ic_next, 48, 12, cSoft(), cText(), () -> media("next")));
-        panel.addView(row);
-
-        LinearLayout row2 = new LinearLayout(ctx);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        row2.setGravity(Gravity.CENTER_VERTICAL);
-        row2.setPadding(0, px(10), 0, 0);
         eta = new TextView(ctx);
-        eta.setTextColor(cMuted());
-        eta.setTextSize(13);
+        eta.setTextColor(cAccent());
+        eta.setTextSize(12);
+        eta.setTypeface(Typeface.DEFAULT_BOLD);
         eta.setSingleLine();
         eta.setEllipsize(TextUtils.TruncateAt.END);
-        row2.addView(eta, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        row2.addView(pillButton(R.drawable.ic_expand, "Expand", this::expand));
-        row2.addView(pillButton(R.drawable.ic_down, "Minimize", () -> setMinimized(true)));
-        panel.addView(row2);
+        col.addView(eta);
+        row.addView(icon(R.drawable.ic_prev, 42, 11, cSoft(), cText(), () -> media("prev")));
+        playIcon = icon(R.drawable.ic_play, 48, 12, cText(), night() ? 0xFF0E1013 : 0xFFFFFFFF, () -> media("toggle"));
+        row.addView(playIcon);
+        row.addView(icon(R.drawable.ic_next, 42, 11, cSoft(), cText(), () -> media("next")));
+        ImageView ex = icon(R.drawable.ic_expand, 40, 10, cSoft(), cText(), this::expand);
+        ex.setContentDescription("Back to the full dashboard");
+        row.addView(ex);
+        ImageView mn = icon(R.drawable.ic_down, 40, 10, cSoft(), cText(), () -> setMinimized(true));
+        mn.setContentDescription("Hide the music panel");
+        row.addView(mn);
+        panel.addView(row);
 
         DisplayMetrics m = ctx.getResources().getDisplayMetrics();
         int w = landscape ? Math.min(m.widthPixels, px(480)) : ViewGroup.LayoutParams.MATCH_PARENT;
@@ -308,24 +358,13 @@ final class NavPanel {
         restore = up;
         restore.setVisibility(minimized ? View.VISIBLE : View.GONE);
         bubble.addView(up);
-        label = new TextView(ctx);
-        label.setTextColor(cText());
-        label.setTextSize(13);
-        label.setMaxWidth(px(220));
-        label.setMaxLines(3);
-        label.setPadding(px(10), px(6), px(10), px(6));
-        label.setBackground(round(cCard(), 12));
-        label.setVisibility(View.GONE);
-        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        llp.topMargin = px(6);
-        bubble.addView(label, llp);
 
         SharedPreferences p = Store.prefs(ctx);
-        DisplayMetrics m = ctx.getResources().getDisplayMetrics();
-        bubbleLp = overlayParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        int[] s = screen();
+        bubbleLp = overlayParams(px(BUBBLE_W), ViewGroup.LayoutParams.WRAP_CONTENT);
         bubbleLp.gravity = Gravity.TOP | Gravity.START;
-        bubbleLp.x = Math.min(m.widthPixels - px(72), Math.max(0, p.getInt("micX", px(8))));
-        bubbleLp.y = Math.min(m.heightPixels - px(160), Math.max(0, p.getInt("micY", (int) (m.heightPixels * 0.42f))));
+        bubbleLp.x = p.getInt("micX", px(8));
+        bubbleLp.y = p.getInt("micY", (int) (s[1] * 0.42f));
         micIcon.setOnTouchListener(new View.OnTouchListener() {
             float sx, sy;
             int ox, oy;
@@ -343,6 +382,7 @@ final class NavPanel {
                             bubbleLp.x = ox + Math.round(e.getRawX() - sx);
                             bubbleLp.y = oy + Math.round(e.getRawY() - sy);
                             try { wm.updateViewLayout(bubble, bubbleLp); } catch (Exception ignored) { }
+                            clampBubble();
                         }
                         return true;
                     case MotionEvent.ACTION_UP:
@@ -370,13 +410,25 @@ final class NavPanel {
         if (panel == null || bubble == null) return;
         minimized = m;
         if (!landscape) Store.prefs(ctx).edit().putBoolean("panelMinimized", m).apply();
-        try {
-            if (m && panel.isAttachedToWindow()) wm.removeView(panel);
-            if (!m && !panel.isAttachedToWindow()) wm.addView(panel, panelLp);
-        } catch (Exception ignored) {
-        }
-        restore.setVisibility(m ? View.VISIBLE : View.GONE);
+        syncPanel();
+        ui.postDelayed(this::clampBubble, 60);     // the bubble got taller or shorter
         refresh();
+    }
+
+    private void buildLabel() {
+        labelView = new TextView(ctx);
+        labelView.setTextColor(cText());
+        labelView.setTextSize(14);
+        labelView.setMaxWidth(px(300));
+        labelView.setMaxLines(3);
+        labelView.setPadding(px(14), px(8), px(14), px(8));
+        labelView.setBackground(round(cCard(), 14));
+        labelView.setElevation(px(4));
+        labelLp = overlayParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        labelLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        labelLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        labelLp.y = px(84);       // just above the music panel
+        label = labelView;
     }
 
     private void expand() {
@@ -434,7 +486,9 @@ final class NavPanel {
                 }
             }
             JSONObject nav = new JSONObject(MediaListener.navInfo(ctx));
-            eta.setText(nav.optBoolean("active") ? nav.optString("sub") : "");
+            String e = nav.optBoolean("active") ? nav.optString("sub") : "";
+            eta.setText(e);
+            eta.setVisibility(e.isEmpty() ? View.GONE : View.VISIBLE);
         } catch (Exception ignored) {
         }
     }
@@ -499,7 +553,7 @@ final class NavPanel {
         if (voiceAct == a) {
             voiceAct = null;
             stopListening();
-            if (label != null) label.setVisibility(View.GONE);
+            hideLabel.run();
         }
     }
 
@@ -520,12 +574,25 @@ final class NavPanel {
         closeVoice();
     }
 
-    private final Runnable hideLabel = () -> { if (label != null) label.setVisibility(View.GONE); };
+    private final Runnable hideLabel = this::hideLabelNow;
+
+    private void hideLabelNow() {
+        if (labelView != null && labelShown) {
+            try { wm.removeView(labelView); } catch (Exception ignored) { }
+        }
+        labelShown = false;
+    }
 
     private void showLabel(String text, long ms) {
-        if (label == null) return;
-        label.setText(text);
-        label.setVisibility(View.VISIBLE);
+        if (labelView == null) return;
+        labelView.setText(text);
+        if (!labelShown) {
+            try {
+                wm.addView(labelView, labelLp);
+                labelShown = true;
+            } catch (Exception ignored) {
+            }
+        }
         ui.removeCallbacks(hideLabel);
         if (ms > 0) ui.postDelayed(hideLabel, ms);
     }

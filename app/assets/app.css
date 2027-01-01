@@ -280,3 +280,9 @@ body:has(#v-car:not(.hidden)) #toast { bottom: 84px; }
 /* money spent: hidden until tapped, then shown for 10 s */
 .money { display: inline-block; padding: 0 8px; border-radius: 8px; background: var(--card2); color: var(--muted); cursor: pointer; letter-spacing: .04em; }
 .money.on { background: none; color: inherit; padding: 0; letter-spacing: 0; }
+
+/* music seek bar: a bigger touch area and a knob, so it can be dragged */
+.np-bar .track { position: relative; height: 6px; overflow: visible; cursor: pointer; }
+.np-bar .track::before { content: ""; position: absolute; left: -6px; right: -6px; top: -16px; bottom: -16px; }
+.np-bar .track i { position: relative; border-radius: 3px; }
+.np-bar .track i::after { content: ""; position: absolute; right: -8px; top: 50%; width: 16px; height: 16px; margin-top: -8px; border-radius: 50%; background: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.3); }

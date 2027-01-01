@@ -121,6 +121,19 @@
     return null;
   }
 
+  // End trip: the first tap arms the button for 3 s, the second ends and saves the drive
+  function endButton(b) {
+    if (!b) return;
+    let armed = 0;
+    b.onclick = () => {
+      if (!N) return;
+      if (Date.now() < armed) { N.stopDrive(); b.disabled = true; b.textContent = "Saving…"; return; }
+      armed = Date.now() + 3000;
+      b.textContent = "Tap again to end";
+      setTimeout(() => { if (!b.disabled) b.textContent = "End trip"; }, 3000);
+    };
+  }
+
   function renderLive() {
     const el = $("#live");
     const s = st;
@@ -132,9 +145,9 @@
       if (!isRec(lastState)) {
         el.innerHTML = `
           <div class="card">
-            <div class="row between" style="margin-bottom:10px"><span class="chip"><i class="dot rec"></i><b id="l-time" class="num">0:00</b></span><span class="small muted num" id="l-rate"></span></div>
+            <div class="row between" style="margin-bottom:10px"><span class="chip"><i class="dot rec"></i><b id="l-time" class="num">0:00</b></span><span class="small muted num grow" style="text-align:right;margin-right:10px" id="l-rate"></span><button class="btn danger small-btn" id="l-end">End trip</button></div>
             <div class="hero">
-              <div><div class="label">Speed</div><div class="big num" id="l-speed">0<small>km/h</small></div></div>
+              <div><div class="label" id="l-slabel">Speed</div><div class="big num" id="l-speed">0<small>km/h</small></div></div>
               <div><div class="label" id="l-ilabel">Right now</div><div class="mid num" id="l-inst">–</div><div class="meter"><i id="l-meter" style="width:0"></i></div></div>
             </div>
             <div id="l-coach"></div>
@@ -158,6 +171,7 @@
           </div>
           <button class="btn danger block" id="l-stop" style="margin-bottom:12px">Stop and save drive</button>`;
         $("#l-stop").onclick = () => { N && N.stopDrive(); $("#l-stop").disabled = true; $("#l-stop").textContent = "Saving…"; };
+        endButton($("#l-end"));
         initLiveMap();
         if (N && S.keepScreen) N.keepScreenOn(true);
         if (N && S.carOnDrive && lastState) enterCar();
@@ -167,6 +181,7 @@
       $("#l-time").textContent = m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
       $("#l-rate").textContent = `${f1(s.rate)} readings/s`;
       $("#l-speed").innerHTML = `${f0(v.SPEED || 0)}<small>km/h</small>`;
+      $("#l-slabel").textContent = s.gear ? `Speed · gear ${s.gear}` : "Speed";
       const spd = v.SPEED || 0;
       if (spd > 3 && s.ikmpl != null) {
         $("#l-ilabel").textContent = "Right now";
@@ -279,7 +294,7 @@
   setInterval(poll, 1000);
 
   // ------------------------------------------------------------------ now playing (YouTube Music or whatever plays)
-  let np = { access: false }, npAt = 0, npArtId = "", npHold = 0;
+  let np = { access: false }, npAt = 0, npArtId = "", npHold = 0, seeking = false;
   const ICON_PLAY = '<path d="M8 5v14l11-7z"/>', ICON_PAUSE = '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>';
   const mmss = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
   function pollMedia() {
@@ -308,7 +323,7 @@
     const dur = np.dur > 0 ? np.dur : 0;
     $("#np-bar").classList.toggle("hidden", !(has && dur));
     $("#c-bar").classList.toggle("hidden", !(has && dur));
-    if (has && dur) {
+    if (has && dur && !seeking) {
       const pos = Math.min(dur, (np.pos || 0) + (np.playing ? (Date.now() - npAt) * (np.speed || 1) : 0));
       $("#np-fill").style.width = $("#c-fill").style.width = (pos / dur * 100) + "%";
       $("#np-pos").textContent = mmss(pos);
@@ -329,12 +344,31 @@
     setTimeout(pollMedia, 350); setTimeout(pollMedia, 1100);
     if (carOn && N.pipRefresh) setTimeout(() => N.pipRefresh(), 900);
   }));
-  $("#np-track").addEventListener("click", (e) => {
-    if (!N || !np.dur) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    N.seek(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * np.dur);
-    setTimeout(pollMedia, 400);
-  });
+  function seekBar(track) {
+    if (!track) return;
+    let drag = false;
+    const frac = (e) => { const r = track.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
+    const show = (f) => { $("#np-fill").style.width = $("#c-fill").style.width = f * 100 + "%"; $("#np-pos").textContent = mmss(f * np.dur); };
+    track.addEventListener("pointerdown", (e) => {
+      if (!N || !np.dur) return;
+      drag = seeking = true;
+      try { track.setPointerCapture(e.pointerId); } catch (_) { }
+      show(frac(e));
+      e.preventDefault();
+    });
+    track.addEventListener("pointermove", (e) => { if (drag) show(frac(e)); });
+    track.addEventListener("pointerup", (e) => {
+      if (!drag) return;
+      drag = seeking = false;
+      const ms = frac(e) * np.dur;
+      np.pos = ms; npAt = Date.now();
+      N.seek(ms);
+      setTimeout(pollMedia, 400);
+    });
+    track.addEventListener("pointercancel", () => { drag = seeking = false; });
+  }
+  seekBar($("#np-track"));
+  seekBar($("#c-bar .track"));
   setInterval(() => { if (carOn || (view === "drive" && !reportOpen && !document.hidden)) { pollMedia(); pollNav(); } else renderMedia(); }, 1000);
 
   // ------------------------------------------------------------------ Google Maps
@@ -655,9 +689,28 @@
       $("#r-gmaps").onclick = () => {
         const pts = r.segments.flatMap((sg) => sg.coords);
         const ll = (p) => `${p[0].toFixed(5)},${p[1].toFixed(5)}`;
-        const way = [];
-        for (let k = 1; k <= 8; k++) way.push(ll(pts[Math.floor(pts.length * k / 9)]));
-        const url = `https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${ll(pts[0])}&destination=${ll(pts[pts.length - 1])}&waypoints=${encodeURIComponent(way.join("|"))}`;
+        // Google Maps on a phone uses only about 3 waypoints, and spreading them by time put them in traffic
+        // jams and car parks. Pick the 3 points where the drive strays furthest from the route so far, so Maps
+        // picks the same roads.
+        const keep = [0, pts.length - 1];
+        const off = (p, s, e) => {
+          const k = Math.cos(s[0] * Math.PI / 180), ax = s[1] * k, ay = s[0], dx = e[1] * k - ax, dy = e[0] - ay;
+          const px = p[1] * k - ax, py = p[0] - ay, l2 = dx * dx + dy * dy;
+          const u = l2 ? Math.max(0, Math.min(1, (px * dx + py * dy) / l2)) : 0;
+          return Math.hypot(px - u * dx, py - u * dy);
+        };
+        for (let n = 0; n < 3; n++) {
+          keep.sort((x, y) => x - y);
+          let best = 0.0004, bi = -1;      // about 40 m
+          for (let s = 0; s < keep.length - 1; s++)
+            for (let i = keep[s] + 1; i < keep[s + 1]; i++) { const d = off(pts[i], pts[keep[s]], pts[keep[s + 1]]); if (d > best) { best = d; bi = i; } }
+          if (bi < 0) break;
+          keep.push(bi);
+        }
+        keep.sort((x, y) => x - y);
+        const way = keep.slice(1, -1).map((i) => ll(pts[i]));
+        const url = `https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${ll(pts[0])}&destination=${ll(pts[pts.length - 1])}` +
+          (way.length ? `&waypoints=${encodeURIComponent(way.join("|"))}` : "");
         N ? N.openUrl(url) : window.open(url);
       };
     }
@@ -693,6 +746,8 @@
       flag(all[all.length - 1], "End " + clock(r.durS), css("--accent"));
       repMap.fitBounds(L.latLngBounds(all), { padding: [20, 20] });
     }
+    // the report is laid out after this runs: size the map again once it's on screen
+    setTimeout(() => { if (!repMap) return; repMap.invalidateSize(); if (all.length) repMap.fitBounds(L.latLngBounds(all), { padding: [20, 20] }); }, 250);
   }
 
   function focusStretch(id) {
@@ -849,7 +904,12 @@
       if (a === "maps") N.openMaps(); else if (a === "music") N.openMusic(); else if (a === "mic") N.voice("", "");
     };
   });
-  $("#cd-start").onclick = () => { if (!N) return toast("Recording needs the Android app."); startClicked = Date.now(); N.startDrive(); carRender(); };
+  $("#cd-start").onclick = () => {
+    if (!N) return toast("Recording needs the Android app.");
+    startClicked = Date.now(); N.startDrive(); carRender();
+    $("#cd-end").disabled = false; $("#cd-end").textContent = "End trip";
+  };
+  endButton($("#cd-end"));
   $("#cn-live").onclick = () => N && N.openMaps();
   $("#cn-say").onclick = () => (N ? N.voice("nav", "Where to?") : toast("Needs the Android app."));
 
@@ -874,6 +934,7 @@
       $("#cd-time").textContent = fElapsed(s.elapsed || 0);
       $("#cd-km").textContent = fKm(s.km || 0);
       $("#cd-speed").textContent = f0(spd);
+      $("#cd-slabel").textContent = s.gear ? `km/h · gear ${s.gear}` : "km/h";
       if (spd > 3 && s.ikmpl != null) {
         $("#cd-ilabel").textContent = "Right now";
         $("#cd-inst").innerHTML = `${s.ikmpl >= 99 ? "99+" : f1(s.ikmpl)}<small>km/L</small>`;

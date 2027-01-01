@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Drive Assist</title>
-  <link rel="stylesheet" href="vendor/leaflet.css">
+  <link rel="stylesheet" href="leaflet.css">
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -160,9 +160,9 @@
       <div class="car-panel" id="cp-dash">
         <div class="tile t-drive">
           <div id="cd-rec" class="hidden">
-            <div class="row between small muted"><span class="chip"><i class="dot rec"></i><b class="num" id="cd-time">0:00</b></span><span class="num" id="cd-km">0 m</span></div>
+            <div class="row between small muted"><span class="chip"><i class="dot rec"></i><b class="num" id="cd-time">0:00</b></span><span class="num grow" style="text-align:right;margin-right:10px" id="cd-km">0 m</span><button class="btn danger small-btn" id="cd-end">End trip</button></div>
             <div class="cd-hero">
-              <div><div class="car-speed num" id="cd-speed">0</div><div class="label">km/h</div></div>
+              <div><div class="car-speed num" id="cd-speed">0</div><div class="label" id="cd-slabel">km/h</div></div>
               <div class="grow"><div class="label" id="cd-ilabel">Right now</div><div class="mid num" id="cd-inst">–</div><div class="meter"><i id="cd-meter" style="width:0"></i></div></div>
             </div>
             <div class="coach hidden" id="cd-coach"></div>
@@ -256,7 +256,7 @@
   </nav>
   <div id="toast"></div>
 
-  <script src="vendor/leaflet.js"></script>
+  <script src="leaflet.js"></script>
   <script src="analysis.js"></script>
   <script src="app.js"></script>
 </body>

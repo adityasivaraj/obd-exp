@@ -1,0 +1,5 @@
+09:39:17  t=0.4 s  buffer-clear request failed, retried; adapter still connected (1 so far)
+09:39:31  t=13.7 s  buffer-clear request failed, retried; adapter still connected (2 so far)
+09:43:39  t=262.6 s  climbing in a high gear: 19 km/h, 1292 rpm, load 20%
+09:47:06  t=469.4 s  USB link lost: write to the adapter failed (unplugged?) (last: 0143444547494A -> (no reply))
+09:48:06  t=529.5 s  adapter did not come back within a minute; drive ended

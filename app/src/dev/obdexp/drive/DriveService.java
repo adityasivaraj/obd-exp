@@ -60,6 +60,11 @@ public class DriveService extends Service {
     private static final double[] cur = new double[256];
     private static double km, fuelG, lph = Double.NaN, ikmpl = Double.NaN, pedal = Double.NaN, idleNow, idleTotal, coastKm, density = 754;
     private static boolean coasting, climbing;
+    private static int gear;
+    private static long gearAt;
+    private static volatile long movingAt;
+    /** rpm per km/h in each gear, measured from this car's logs (Dec 2026): 1st..6th. */
+    private static final double[] GEAR_RATIO = {97, 64, 44, 33.5, 26.5, 21};
     private Speaker speaker;
     private static Location fix;
     private static final List<double[]> track = new ArrayList<>();
@@ -87,7 +92,8 @@ public class DriveService extends Service {
                         .put("ikmpl", Double.isNaN(ikmpl) ? JSONObject.NULL : round(ikmpl, 1))
                         .put("pedal", Double.isNaN(pedal) ? JSONObject.NULL : round(pedal, 0))
                         .put("idleNow", round(idleNow, 0)).put("idleTotal", round(idleTotal, 0))
-                        .put("coasting", coasting).put("climb", climbing).put("coastKm", round(coastKm, 2)).put("trackLen", track.size());
+                        .put("coasting", coasting).put("climb", climbing).put("gear", gear > 0 ? gear : JSONObject.NULL)
+                        .put("coastKm", round(coastKm, 2)).put("trackLen", track.size());
                 if (fix != null) {
                     o.put("gps", new JSONObject().put("lat", fix.getLatitude()).put("lon", fix.getLongitude())
                             .put("acc", round(fix.getAccuracy(), 0))
@@ -127,6 +133,7 @@ public class DriveService extends Service {
         @Override
         public void onLocationChanged(Location l) {
             newFix = l;
+            if (l.hasSpeed() && l.getSpeed() > 2) movingAt = System.currentTimeMillis();
             synchronized (LOCK) {
                 fix = l;
             }
@@ -216,6 +223,7 @@ public class DriveService extends Service {
             startedAt = 0;
             km = fuelG = idleNow = idleTotal = coastKm = 0;
             climbing = false;
+            gear = 0;
             lph = ikmpl = pedal = Double.NaN;
             coasting = false;
             fix = null;
@@ -276,7 +284,6 @@ public class DriveService extends Service {
             SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", Locale.US);
             long pauseSince = 0;
             // climbing in a high gear: same rule as the report's "climb" events (analysis.js)
-            double accEma = 0, prevSpd = Double.NaN;
             long climbSince = 0, climbOffSince = 0, lastClimbSay = 0;
             List<double[]> altPts = new ArrayList<>();
             int purgeSeen = 0;
@@ -393,11 +400,6 @@ public class DriveService extends Service {
                     kmplEmaD = kmplEmaD * Math.max(0, 1 - dt / 4) + dkm;
                     kmplEmaF = kmplEmaF * Math.max(0, 1 - dt / 4) + gs * dt / density;
                     ikmpl = spd > 3 ? (kmplEmaF > 1e-6 ? Math.min(99, kmplEmaD / kmplEmaF) : 99) : Double.NaN;
-                    if (dt > 0) {
-                        double acc = Double.isNaN(prevSpd) ? 0 : (spd - prevSpd) / 3.6 / dt;
-                        accEma += (acc - accEma) * Math.min(1, dt / 1.5);
-                    }
-                    prevSpd = spd;
                     if (g != null && g.hasAltitude() && g.getAccuracy() < 15) altPts.add(new double[]{km, g.getAltitude()});
                     while (altPts.size() > 2 && altPts.get(1)[0] < km - 0.3) altPts.remove(0);
                     double grade = Double.NaN;
@@ -406,27 +408,41 @@ public class DriveService extends Service {
                         for (double[] pt : altPts) if (pt[0] <= last[0] - 0.15) grade = (last[1] - pt[1]) / ((last[0] - pt[0]) * 1000);
                     }
                     double absLoad = val(0x43, 0), ect = val(0x05, 0);
-                    boolean heavy = ect >= 70 && spd >= 15 && spd <= 90 && rpm < 2100 && (absLoad >= 70 || lam < 0.97);
-                    boolean climb = heavy && (accEma < 0.3 || (!Double.isNaN(grade) && grade >= 0.04 && accEma < 0.8));
+                    // A real slope (GPS height: 4 %+ over the last 150 m) with the engine working at low revs.
+                    // Without GPS height there's no hint: load and revs alone can't tell a climb from flat road.
+                    boolean climb = !Double.isNaN(grade) && grade >= 0.04 && ect >= 60 && spd >= 10 && spd <= 80 && rpm < 1700 && absLoad >= 30;
                     if (climb) {
-                        climbOffSince = 0;
                         if (climbSince == 0) climbSince = now;
+                        climbOffSince = 0;
                     } else if (climbSince != 0) {
                         if (climbOffSince == 0) climbOffSince = now;
-                        else if (now - climbOffSince > 2000) {
+                        if (now - climbOffSince > 1500) {
                             climbSince = 0;
                             climbing = false;
                         }
                     }
-                    if (climbSince != 0 && !climbing && now - climbSince >= 3000) {
+                    if (climb && !climbing && now - climbSince >= 4000) {
                         climbing = true;
-                        event(t0, String.format(Locale.US, "climbing in a high gear: %.0f km/h, %.0f rpm, load %.0f%%", spd, rpm, absLoad));
+                        event(t0, String.format(Locale.US, "climbing in a high gear: %.0f%% slope, %.0f km/h, %.0f rpm, load %.0f%%", grade * 100, spd, rpm, absLoad));
                         if (now - lastClimbSay > 120000 && Store.prefs(this).getBoolean("slopeHint", true)) {
                             lastClimbSay = now;
                             if (speaker == null) speaker = new Speaker(this);
                             speaker.say("Climbing in a high gear. Move the lever to S.");
                         }
                     }
+                    int g0 = 0;
+                    if (spd >= 6 && rpm >= 700) {
+                        double ratio = rpm / spd, best = 9;
+                        for (int k = 0; k < GEAR_RATIO.length; k++) {
+                            double e = Math.abs(ratio / GEAR_RATIO[k] - 1);
+                            if (e < best) { best = e; g0 = k + 1; }
+                        }
+                        if (best > 0.09) g0 = 0;        // changing gear, clutch slipping or coasting
+                    }
+                    if (g0 > 0) {
+                        gear = g0;
+                        gearAt = now;
+                    } else if (spd < 3 || now - gearAt > 1500) gear = 0;
                     if (spd < 1) {
                         idleNow += dt;
                         idleTotal += dt;
@@ -525,12 +541,26 @@ public class DriveService extends Service {
     }
 
     private Elm waitForAdapter(UsbManager usb) {
-        setState("reconnecting", "Adapter disconnected. Waiting up to a minute for it to come back…");
-        long until = System.currentTimeMillis() + 60000;
+        setState("reconnecting", "Adapter disconnected. Reconnecting… the trip carries on while you drive.");
+        long start = System.currentTimeMillis();
+        boolean asked = false;
         Elm.sleep(400);
-        while (!stopFlag && System.currentTimeMillis() < until) {
+        while (!stopFlag) {
+            long now = System.currentTimeMillis();
+            // give up only after a minute without the adapter and two minutes standing still (GPS)
+            if (now - start > 60000 && now - movingAt > 120000) break;
             for (UsbDevice d : usb.getDeviceList().values()) {
-                if (!usb.hasPermission(d)) continue;
+                if (!usb.hasPermission(d)) {
+                    if (!asked && d.getVendorId() == 0x0403) {         // FTDI chip: the vLinker came back as a new device
+                        asked = true;
+                        try {
+                            usb.requestPermission(d, PendingIntent.getBroadcast(this, 7,
+                                    new Intent("dev.obdexp.drive.USB_PERMISSION").setPackage(getPackageName()), PendingIntent.FLAG_MUTABLE));
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    continue;
+                }
                 try {
                     Elm e = Elm.connect(usb, d);
                     setState("recording", "Recording (reconnected)");
@@ -538,7 +568,7 @@ public class DriveService extends Service {
                 } catch (Exception ignored) {
                 }
             }
-            Elm.sleep(300);
+            Elm.sleep(now - start < 10000 ? 300 : 1000);
         }
         return null;
     }

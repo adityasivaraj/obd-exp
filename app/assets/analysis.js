@@ -206,8 +206,8 @@
       const g = fuelBetween(i0, i1);
       events.push({ type: "highRpm", i0, i1, rmax, dur: t[i1] - t[i0], fuelG: g, wasteG: 0.15 * g });
     });
-    // climbing in a high gear: heavy load at low revs without much speed gain (or on a GPS-measured
-    // slope of 4 %+ over 150 m). The engine then runs rich; that extra fuel is the waste counted.
+    // climbing in a high gear: a real slope (GPS height, 4 %+ over 150 m) with the engine working at low
+    // revs. Without GPS height nothing is flagged. Any rich running is the waste counted.
     // Same rule as the live slope hint in DriveService.
     const absLoad = get("ABS_LOAD", 0), grade = new Float64Array(n).fill(NaN);
     if (alt) {
@@ -220,8 +220,7 @@
         for (const p of pts) if (p[0] <= last[0] - 0.15) grade[i] = (last[1] - p[1]) / ((last[0] - p[0]) * 1000);
       }
     }
-    span((i) => ect[i] >= 70 && v[i] >= 15 && v[i] <= 90 && rpm[i] < 2100 && (absLoad[i] >= 70 || lam[i] < 0.97) &&
-        (a[i] < 0.3 || (grade[i] >= 0.04 && a[i] < 0.8)), 3, (i0, i1) => {
+    span((i) => grade[i] >= 0.04 && ect[i] >= 60 && v[i] >= 10 && v[i] <= 80 && rpm[i] < 1700 && absLoad[i] >= 30, 4, (i0, i1) => {
       let vs = 0, rs = 0, rich = 0, gmax = 0;
       for (let i = i0; i <= i1; i++) {
         vs += v[i]; rs += rpm[i];

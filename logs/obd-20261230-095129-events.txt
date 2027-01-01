@@ -1,0 +1,2 @@
+09:57:14  t=345.4 s  USB link lost: write to the adapter failed (unplugged?) (last: 014C -> (no reply))
+09:58:14  t=405.7 s  adapter did not come back within a minute; drive ended
